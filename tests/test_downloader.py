@@ -93,6 +93,32 @@ def test_backup_url_used_after_primary_fails(download_module, tmp_path):
     assert not list(tmp_path.glob("*.part"))
 
 
+def test_merge_uses_backup_urls_for_video_and_audio(
+    download_module, tmp_path, monkeypatch
+):
+    module, _, _ = download_module
+    merged: list[tuple[str, str]] = []
+
+    async def fake_merge(*, v_path, a_path, output_path):
+        merged.append((v_path.name, a_path.name))
+        output_path.write_bytes(b"merged")
+
+    monkeypatch.setattr(module, "merge_av", fake_merge)
+
+    async def scenario(downloader, base):
+        return await downloader.download_av_and_merge(
+            f"{base}/567",
+            f"{base}/567",
+            output_path=tmp_path / "out.mp4",
+            v_backup_urls=[f"{base}/ok"],
+            a_backup_urls=[f"{base}/ok"],
+        )
+
+    path, hits = run(download_module, tmp_path, scenario)
+    assert path.read_bytes() == b"merged"
+    assert len(merged) == 1
+    assert hits["ok"] == 2
+
 def test_cancelled_download_removes_partial_and_can_retry(download_module, tmp_path):
     async def scenario(downloader, base):
         task = downloader.download_img(f"{base}/stream", img_name="cancel.bin")

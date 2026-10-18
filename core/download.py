@@ -296,11 +296,16 @@ class Downloader:
         audio_name: str | None = None,
         headers: dict[str, str] | None = None,
         proxy: str | None = None,
+        backup_urls: Sequence[str] = (),
     ) -> Path:
         if audio_name is None:
             audio_name = generate_file_name(url, ".mp3")
         return await self.streamd(
-            url, file_name=audio_name, headers=headers, proxy=proxy
+            url,
+            file_name=audio_name,
+            headers=headers,
+            proxy=proxy,
+            backup_urls=backup_urls,
         )
 
     @auto_task
@@ -360,13 +365,23 @@ class Downloader:
         output_path: Path,
         headers: dict[str, str] | None = None,
         proxy: str | None = None,
+        v_backup_urls: Sequence[str] = (),
+        a_backup_urls: Sequence[str] = (),
     ) -> Path:
         """
         download video and audio file by url with stream and merge
+
+        Args:
+            v_backup_urls: 视频流的备用直链
+            a_backup_urls: 音频流的备用直链
         """
         v_path, a_path = await gather(
-            self.download_video(v_url, headers=headers, proxy=proxy),
-            self.download_audio(a_url, headers=headers, proxy=proxy),
+            self.download_video(
+                v_url, headers=headers, proxy=proxy, backup_urls=v_backup_urls
+            ),
+            self.download_audio(
+                a_url, headers=headers, proxy=proxy, backup_urls=a_backup_urls
+            ),
         )
         await merge_av(v_path=v_path, a_path=a_path, output_path=output_path)
         return output_path

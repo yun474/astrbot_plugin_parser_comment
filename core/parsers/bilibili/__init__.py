@@ -22,6 +22,7 @@ from .comment_renderer import BiliCommentRenderer
 from .comment_service import BiliCommentService
 from .common import OFFICIAL_CARD_PATTERN
 from .login import BilibiliLogin
+from .mirror import order_stream_urls, stream_urls_from_item
 from .poster import BiliPosterRenderer
 from .search import BiliSearch
 from .space import BiliSpaceRenderer, fetch_space, space_image_urls
@@ -112,22 +113,23 @@ class BilibiliParser(BaseParser):
     async def _parse_bv_bm(self, searched: Match[str]):
         bvid = searched.group("bvid")
         page = int(searched.group("page_num") or 1)
-        _, a_url = await self.extract_download_urls(bvid=bvid, page_index=page - 1)
-        if not a_url:
+        _, a_urls = await self.extract_download_urls(bvid=bvid, page_index=page - 1)
+        if not a_urls:
             raise ParseException("未找到音频链接")
         # 音频直链带签名参数, 按 BV 号 + 分 P 命名才能复用缓存
         audio = self.create_audio_content(
             self.downloader.download_audio(
-                a_url,
+                a_urls[0],
                 audio_name=f"{bvid}-{page}-audio.m4a",
                 headers=self.headers,
                 proxy=self.proxy,
+                backup_urls=a_urls[1:],
             )
         )
         return self.result(
             title=f"BiliBili_audio_{bvid}",
             contents=[audio],
-            url=a_url,
+            url=a_urls[0],
         )
 
     @handle("av", r"^av(?P<avid>\d{6,})(?:\s)?(?P<page_num>\d{1,3})?$")
@@ -233,25 +235,28 @@ class BilibiliParser(BaseParser):
                 output_path = self.cfg.cache_dir / f"{video_info.bvid}-{page_num}.mp4"
                 if output_path.exists():
                     return output_path
-                v_url, a_url = await self.extract_download_urls(
+                v_urls, a_urls = await self.extract_download_urls(
                     video=video, page_index=page_info.index
                 )
                 if page_info.duration > self.cfg.max_duration:
                     raise DurationLimitException
-                if a_url is not None:
+                if a_urls:
                     return await self.downloader.download_av_and_merge(
-                        v_url,
-                        a_url,
+                        v_urls[0],
+                        a_urls[0],
                         output_path=output_path,
                         headers=self.headers,
                         proxy=self.proxy,
+                        v_backup_urls=v_urls[1:],
+                        a_backup_urls=a_urls[1:],
                     )
                 else:
                     return await self.downloader.streamd(
-                        v_url,
+                        v_urls[0],
                         file_name=output_path.name,
                         headers=self.headers,
                         proxy=self.proxy,
+                        backup_urls=v_urls[1:],
                     )
             except DownloadException:
                 raise
@@ -561,13 +566,16 @@ class BilibiliParser(BaseParser):
         bvid: str | None = None,
         avid: int | None = None,
         page_index: int = 0,
-    ) -> tuple[str, str | None]:
+    ) -> tuple[list[str], list[str] | None]:
         """解析视频下载链接
 
         Args:
             bvid (str | None): bvid
             avid (int | None): avid
             page_index (int): 页索引 = 页码 - 1
+
+        Returns:
+            视频、音频各自的链接列表，首个为主链，其余为备用镜像
         """
 
         from bilibili_api.video import (
@@ -606,18 +614,17 @@ class BilibiliParser(BaseParser):
                 f"视频流质量: {video_stream.video_quality.name}, 编码: {video_stream.video_codecs}"
             )
 
+            v_urls = order_stream_urls(video_stream.url, video_stream.backup_url)
             audio_stream = streams[1] if len(streams) > 1 else None
             if not isinstance(audio_stream, AudioStreamDownloadURL):
-                return video_stream.url, None
+                return v_urls, None
             logger.debug(f"音频流质量: {audio_stream.audio_quality.name}")
-            return video_stream.url, audio_stream.url
+            return v_urls, order_stream_urls(
+                audio_stream.url, audio_stream.backup_url
+            )
         except Exception as e:
             logger.warning(f"[Bilibili] 官方流选择失败，尝试手动兜底: {e}")
             return self._extract_download_urls_fallback(download_url_data)
-
-    @staticmethod
-    def _stream_url(item: dict[str, Any]) -> str | None:
-        return item.get("baseUrl") or item.get("base_url") or item.get("url")
 
     @staticmethod
     def _safe_int(value: Any, default: int = 0) -> int:
@@ -656,7 +663,7 @@ class BilibiliParser(BaseParser):
     def _extract_download_urls_fallback(
         self,
         data: dict[str, Any],
-    ) -> tuple[str, str | None]:
+    ) -> tuple[list[str], list[str] | None]:
         """在 bilibili_api 流选择器遇到异常 payload 时手动挑流。
 
         移植说明：bilibili_api 的 detect_best_streams 在部分返回里会遇到
@@ -667,12 +674,12 @@ class BilibiliParser(BaseParser):
         videos = [
             item
             for item in dash.get("video") or []
-            if isinstance(item, dict) and self._stream_url(item)
+            if isinstance(item, dict) and stream_urls_from_item(item)
         ]
         audios = [
             item
             for item in dash.get("audio") or []
-            if isinstance(item, dict) and self._stream_url(item)
+            if isinstance(item, dict) and stream_urls_from_item(item)
         ]
 
         if videos:
@@ -690,31 +697,29 @@ class BilibiliParser(BaseParser):
                 return (within_quality, codec_rank, -quality, -bandwidth)
 
             videos.sort(key=video_score)
-            video_url = self._stream_url(videos[0])
-            if not video_url:
-                raise DownloadException("未找到可下载的视频流")
+            v_urls = stream_urls_from_item(videos[0])
 
-            audio_url = None
+            a_urls = None
             if audios:
                 audios.sort(
                     key=lambda item: self._safe_int(item.get("bandwidth")),
                     reverse=True,
                 )
-                audio_url = self._stream_url(audios[0])
+                a_urls = stream_urls_from_item(audios[0])
 
             logger.debug(
                 "[Bilibili] 手动流选择: "
                 f"qn={videos[0].get('id')}, "
                 f"codec={videos[0].get('codecs')}, "
-                f"audio={bool(audio_url)}"
+                f"audio={bool(a_urls)}"
             )
-            return video_url, audio_url
+            return v_urls, a_urls
 
         durls = data.get("durl") or []
         if durls and isinstance(durls[0], dict):
-            video_url = durls[0].get("url")
-            if video_url:
+            v_urls = stream_urls_from_item(durls[0])
+            if v_urls:
                 logger.debug("[Bilibili] 手动流选择: durl")
-                return video_url, None
+                return v_urls, None
 
         raise DownloadException("未找到可下载的视频流")
