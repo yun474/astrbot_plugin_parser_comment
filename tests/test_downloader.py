@@ -42,6 +42,15 @@ def make_app(hits: dict[str, int]):
             return response
         if name == "stream":
             return web.Response(body=payload)
+        if name == "edgeone":
+            # 模拟 cosov 镜像的 EdgeOne 策略：不带 Range 的整文件请求返回 567
+            if request.headers.get("Range") != "bytes=0-":
+                return web.Response(status=567)
+            return web.Response(
+                status=206,
+                body=payload,
+                headers={"Content-Range": f"bytes 0-{len(payload) - 1}/{len(payload)}"},
+            )
         if name == "zero":
             return web.Response(body=b"")
         if name == "big":
@@ -188,3 +197,23 @@ def test_html_page_is_not_saved_as_media(download_module, tmp_path):
     path, hits = run(download_module, tmp_path, scenario)
     assert hits == {"html": 1, "ok": 1}
     assert path.read_bytes() == b"x" * 2048
+
+
+def test_full_range_header_passes_edgeone_567(download_module, tmp_path):
+    _, exception, _ = download_module
+
+    async def without_range(downloader, base):
+        with pytest.raises(exception.DownloadException):
+            await downloader.download_audio(f"{base}/edgeone", audio_name="a.m4a")
+
+    async def with_range(downloader, base):
+        return await downloader.download_audio(
+            f"{base}/edgeone",
+            audio_name="b.m4a",
+            headers={"Range": "bytes=0-"},
+        )
+
+    run(download_module, tmp_path, without_range)
+    path, hits = run(download_module, tmp_path, with_range)
+    assert path.read_bytes() == b"x" * 2048
+    assert hits == {"edgeone": 1}

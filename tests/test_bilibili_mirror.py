@@ -35,3 +35,12 @@ def test_stream_urls_from_raw_item():
     ) == [COS, COSOV]
     assert mirror.stream_urls_from_item({"url": ALI, "backup_url": None}) == [ALI]
     assert mirror.stream_urls_from_item({}) == []
+
+
+def test_stream_headers_adds_full_range_without_mutating():
+    headers = {"Referer": "https://www.bilibili.com/"}
+    assert mirror.stream_headers(headers) == {
+        "Referer": "https://www.bilibili.com/",
+        "Range": "bytes=0-",
+    }
+    assert "Range" not in headers

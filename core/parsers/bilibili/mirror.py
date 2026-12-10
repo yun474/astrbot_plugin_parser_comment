@@ -21,6 +21,15 @@ def order_stream_urls(primary: str | None, backups: Iterable[str] | None) -> lis
     return sorted(urls, key=_is_deprioritized)
 
 
+def stream_headers(headers: dict[str, str]) -> dict[str, str]:
+    """音视频流下载用的请求头：补上 Range: bytes=0-
+
+    cosov 镜像的 EdgeOne 策略会以 HTTP 567 拦截不带 Range 的整文件请求，
+    带上从 0 开始的 Range 后返回 206 和完整内容，与浏览器播放器的请求方式一致。
+    """
+    return {**headers, "Range": "bytes=0-"}
+
+
 def stream_urls_from_item(item: dict[str, Any]) -> list[str]:
     """从接口原始 dash / durl 条目里取出排好序的全部链接"""
     primary = item.get("baseUrl") or item.get("base_url") or item.get("url")

@@ -22,7 +22,7 @@ from .comment_renderer import BiliCommentRenderer
 from .comment_service import BiliCommentService
 from .common import OFFICIAL_CARD_PATTERN
 from .login import BilibiliLogin
-from .mirror import order_stream_urls, stream_urls_from_item
+from .mirror import order_stream_urls, stream_headers, stream_urls_from_item
 from .poster import BiliPosterRenderer
 from .search import BiliSearch
 from .space import BiliSpaceRenderer, fetch_space, space_image_urls
@@ -121,7 +121,7 @@ class BilibiliParser(BaseParser):
             self.downloader.download_audio(
                 a_urls[0],
                 audio_name=f"{bvid}-{page}-audio.m4a",
-                headers=self.headers,
+                headers=stream_headers(self.headers),
                 proxy=self.proxy,
                 backup_urls=a_urls[1:],
             )
@@ -245,7 +245,7 @@ class BilibiliParser(BaseParser):
                         v_urls[0],
                         a_urls[0],
                         output_path=output_path,
-                        headers=self.headers,
+                        headers=stream_headers(self.headers),
                         proxy=self.proxy,
                         v_backup_urls=v_urls[1:],
                         a_backup_urls=a_urls[1:],
@@ -254,7 +254,7 @@ class BilibiliParser(BaseParser):
                     return await self.downloader.streamd(
                         v_urls[0],
                         file_name=output_path.name,
-                        headers=self.headers,
+                        headers=stream_headers(self.headers),
                         proxy=self.proxy,
                         backup_urls=v_urls[1:],
                     )
