@@ -42,6 +42,7 @@ def make_parser(x, *, card=True):
     parser.cfg = SimpleNamespace(
         proxy=None,
         max_size=50 * 1024 * 1024,
+        prefer_video_size=50 * 1024 * 1024,
         timezone=zoneinfo.ZoneInfo("Asia/Shanghai"),
     )
     parser.downloader = SimpleNamespace(
@@ -264,3 +265,13 @@ def test_template_renders_tweet_with_quote(x):
     assert 'class="media n2"' in html and ">GIF<" in html
     assert 'class="quote"' in html and "@jack · 2006年3月22日" in html
     assert html.count('href="#x-verified"') == 2
+
+
+@pytest.mark.parametrize(
+    ("max_mb", "prefer_mb", "expected"),
+    [(200, 20, "360.mp4"), (50, 1, "720.mp4"), (1, 1, "1080.mp4")],
+)
+def test_video_prefers_playable_then_download_limit(x, max_mb, prefer_mb, expected):
+    media = msgspec.convert(VIDEO, type=x.model.Media)
+    url = media.video_url(max_mb * 1024 * 1024, prefer_mb * 1024 * 1024)
+    assert url.endswith(expected)

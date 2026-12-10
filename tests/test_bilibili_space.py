@@ -160,6 +160,35 @@ def test_space_card_context(space, monkeypatch):
     assert len(covers) == 3
 
 
+def test_space_summary_is_fallback_text(space, monkeypatch):
+    info = asyncio.run(
+        space.fetch_space(
+            make_parser(monkeypatch, CARD_PAYLOAD, VIDEOS_PAYLOAD), 546195
+        )
+    )
+    assert space.space_summary(info).splitlines() == [
+        "粉丝 2084.3万 · 关注 6 · 获赞 2亿 · 投稿 681",
+        "认证: 2025百大UP主",
+        "签名: 我的微博：@_老番茄_",
+        "最近投稿:",
+        "· 视频0",
+        "· 视频1",
+        "· 视频2",
+        "https://space.bilibili.com/546195",
+    ]
+
+
+def test_space_summary_without_videos(space, monkeypatch):
+    info = asyncio.run(
+        space.fetch_space(
+            make_parser(monkeypatch, CARD_PAYLOAD, RuntimeError("412")), 546195
+        )
+    )
+    lines = space.space_summary(info).splitlines()
+    assert "最近投稿:" not in lines
+    assert lines[-1] == "https://space.bilibili.com/546195"
+
+
 @pytest.mark.parametrize(
     ("url", "mid"),
     [

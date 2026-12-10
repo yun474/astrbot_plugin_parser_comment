@@ -89,6 +89,13 @@ class MessageSender:
     def _video_from_path(path: Path) -> Video:
         return Video.fromFileSystem(str(path))
 
+    def _video_segment(self, path: Path) -> Video | File:
+        """官 Bot 模式下超过可播放上限的视频改为文件发送, 其余照常发视频"""
+        threshold = self.cfg.video_file_threshold
+        if threshold and path.stat().st_size > threshold:
+            return File(name=path.name, file=self._to_file_uri(path))
+        return self._video_from_path(path)
+
     @staticmethod
     def _record_from_path(path: Path) -> Record:
         return Record.fromFileSystem(str(path))
@@ -247,7 +254,7 @@ class MessageSender:
 
         match cont:
             case VideoContent() | DynamicContent():
-                segs.append(self._video_from_path(path))
+                segs.append(self._video_segment(path))
             case AudioContent():
                 segs.append(
                     File(name=path.name, file=self._to_file_uri(path))

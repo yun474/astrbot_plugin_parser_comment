@@ -90,7 +90,8 @@ class DouyinParser(BaseParser):
 
     # https://www.douyin.com/video/7521023890996514083
     # https://www.douyin.com/note/7469411074119322899
-    @handle("", r"(?<![A-Za-z0-9_/=:%?&.-])(?P<vid>\d{18,20})(?!\d)")
+    # 纯作品 ID 只认整条消息就是 7 开头的 19 位数字, 避免订单号、口令里的长数字误触发
+    @handle("", r"^\s*(?P<vid>7\d{18})\s*$")
     @handle("aweme_id", r"aweme_id[=:/\s]+(?P<vid>\d{10,})")
     @handle("aweme", r"aweme/(?P<vid>\d{10,})")
     @handle("douyin", r"douyin\.com/(?P<ty>video|note)/(?P<vid>\d+)")
@@ -471,13 +472,16 @@ class DouyinParser(BaseParser):
         return self.PLAY_RATIOS
 
     async def probe_video_url(self, video_id: str, referer: str) -> ProbedVideo:
-        """按清晰度阶梯探测 play 端点, 返回首个不超过大小限制的档位"""
+        """按清晰度阶梯探测 play 端点, 返回首个不超过优先体积的档位
+
+        官 Bot 模式下优先体积是可直接播放的上限, 比下载上限小
+        """
         probed: list[ProbedVideo] = []
         for ratio in self.quality_ladder:
             item = await self._probe_ratio(video_id, ratio, referer)
             if item is None:
                 continue
-            if item.size <= self.cfg.max_size:
+            if item.size <= self.cfg.prefer_video_size:
                 return item
             logger.info(
                 f"[抖音] {ratio} 大小 {item.size / 1024 / 1024:.2f} MB 超过限制，尝试更低清晰度"
@@ -486,7 +490,7 @@ class DouyinParser(BaseParser):
 
         if not probed:
             raise ParseException("can't probe play endpoint")
-        # 所有档位都超限: 交给下载器按大小限制处理并提示用户
+        # 所有档位都超过优先体积: 取最小的一档, 下载器再按下载上限把关
         return min(probed, key=lambda item: item.size)
 
     async def _probe_ratio(

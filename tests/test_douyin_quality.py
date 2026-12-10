@@ -51,9 +51,15 @@ def douyin_module(monkeypatch: pytest.MonkeyPatch):
     return importlib.import_module("core.parsers.douyin")
 
 
-def make_parser(douyin_module, quality: str, max_mb: int, table, lowest=False):
+def make_parser(
+    douyin_module, quality: str, max_mb: int, table, lowest=False, prefer_mb=None
+):
     parser = douyin_module.DouyinParser.__new__(douyin_module.DouyinParser)
-    parser.cfg = SimpleNamespace(max_size=max_mb * MB, force_lowest_quality=lowest)
+    parser.cfg = SimpleNamespace(
+        max_size=max_mb * MB,
+        prefer_video_size=(prefer_mb or max_mb) * MB,
+        force_lowest_quality=lowest,
+    )
     parser.mycfg = SimpleNamespace(video_quality=quality)
     parser.ios_headers = {"User-Agent": "test"}
     parser._session = FakeSession(table)
@@ -99,6 +105,13 @@ def test_probe_steps_down_when_over_size_limit(douyin_module):
 
 def test_probe_returns_smallest_when_all_over_limit(douyin_module):
     parser = make_parser(douyin_module, "1080p", 10, TABLE)
+    probed = asyncio.run(parser.probe_video_url("vid", "https://ref/"))
+    assert probed.ratio == "540p"
+
+
+def test_probe_prefers_playable_size_over_download_limit(douyin_module):
+    # 官 Bot 模式: 下载上限放宽到 90 MB, 仍优先挑 15 MB 以内能直接播放的档位
+    parser = make_parser(douyin_module, "1080p", 90, TABLE, prefer_mb=15)
     probed = asyncio.run(parser.probe_video_url("vid", "https://ref/"))
     assert probed.ratio == "540p"
 

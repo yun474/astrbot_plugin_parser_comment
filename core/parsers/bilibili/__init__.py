@@ -25,7 +25,7 @@ from .login import BilibiliLogin
 from .mirror import order_stream_urls, stream_headers, stream_urls_from_item
 from .poster import BiliPosterRenderer
 from .search import BiliSearch
-from .space import BiliSpaceRenderer, fetch_space, space_image_urls
+from .space import BiliSpaceRenderer, fetch_space, space_image_urls, space_summary
 from .web import BiliWebClient
 
 # 选择客户端
@@ -157,7 +157,8 @@ class BilibiliParser(BaseParser):
         dynamic_id = int(searched.group("dynamic_id"))
         return await self.parse_dynamic(dynamic_id)
 
-    @handle("live.bili", r"live\.bilibili\.com/(?P<room_id>\d+)")
+    # 手机网页版是 /h5/房间号, 旧版播放页是 /blanc/房间号
+    @handle("live.bili", r"live\.bilibili\.com/(?:h5/|blanc/)?(?P<room_id>\d+)")
     async def _parse_live(self, searched: Match[str]):
         """解析直播信息"""
         room_id = int(searched.group("room_id"))
@@ -462,7 +463,7 @@ class BilibiliParser(BaseParser):
         return self.result(
             url=url,
             title=room_data.title,
-            text=room_data.detail,
+            text=room_data.detail(self.cfg.timezone),
             contents=contents,
             author=author,
         )
@@ -499,7 +500,7 @@ class BilibiliParser(BaseParser):
         )
 
     async def parse_space(self, mid: int):
-        """解析个人空间: 只发一张空间卡片; 关闭卡片渲染时退回文字简介"""
+        """解析个人空间: 只发一张空间卡片; 卡片发不出去时退回文字摘要"""
         info = await fetch_space(self, mid)
         card = info.user.card
         avatar_url, banner_url, cover_urls = space_image_urls(info)
@@ -528,7 +529,7 @@ class BilibiliParser(BaseParser):
         return self.result(
             url=info.url,
             title=f"{card.name} 的个人空间",
-            text=card.sign.strip() or None,
+            text=space_summary(info),
             author=author,
             send_groups=send_groups,
         )

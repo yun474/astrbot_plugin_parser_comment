@@ -98,7 +98,7 @@ class TwitterParser(BaseParser):
                 return self.create_dynamic_contents([media.url])[0], None
             case _:
                 video = self.create_video_content(
-                    media.video_url(self.cfg.max_size),
+                    media.video_url(self.cfg.max_size, self.cfg.prefer_video_size),
                     media.thumbnail_url,
                     media.duration,
                 )

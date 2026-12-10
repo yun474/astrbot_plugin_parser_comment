@@ -54,16 +54,21 @@ class Media(Struct):
     def preview_url(self) -> str:
         return self.thumbnail_url or self.url
 
-    def video_url(self, max_bytes: int) -> str:
-        """不超过体积上限的最高码率 mp4; 都超了就给原链, 交给下载器报超限"""
-        best = self.url
+    def _best_variant_within(self, limit: int) -> str | None:
+        """不超过体积上限的最高码率 mp4"""
+        best = None
         for v in sorted(self.variants, key=lambda v: v.bitrate):
-            if (
-                v.content_type == "video/mp4"
-                and v.bitrate * self.duration / 8 <= max_bytes
-            ):
+            if v.content_type == "video/mp4" and v.bitrate * self.duration / 8 <= limit:
                 best = v.url
         return best
+
+    def video_url(self, max_bytes: int, prefer_bytes: int | None = None) -> str:
+        """优先挑不超过 prefer_bytes 的最高码率 mp4, 其次不超过 max_bytes 的;
+        都超了就给原链, 交给下载器报超限"""
+        for limit in (prefer_bytes, max_bytes):
+            if limit and (url := self._best_variant_within(limit)):
+                return url
+        return self.url
 
 
 class MediaSet(Struct):

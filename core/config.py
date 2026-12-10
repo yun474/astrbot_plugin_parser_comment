@@ -145,19 +145,22 @@ class ConfigNodeContainer:
         return self._nodes.items()
 
 
-def qq_official_upload_limit_mb() -> int:
-    """当前 AstrBot 官方适配器能上传的视频上限
+# 腾讯富媒体接口限制: mp4 超过 30 MB 会降级成文件卡片, 任何文件硬上限 200 MB;
+# 不支持分片上传的旧版 AstrBot 只能 base64 直传, 超过 10 MB 会被平台 413
+QQ_OFFICIAL_VIDEO_SOFT_LIMIT_MB = 30
+QQ_OFFICIAL_FILE_HARD_LIMIT_MB = 200
+QQ_OFFICIAL_BASE64_LIMIT_MB = 10
 
-    腾讯对 mp4 的软限制是 30 MB (超过降级成文件卡片); AstrBot 4.27.3 起支持分片上传,
-    更早的版本只能 base64 直传, 超过 10 MB 会被平台 413。
-    """
+
+def qq_official_chunked_upload_supported() -> bool:
+    """当前 AstrBot 官方适配器是否支持分片上传 (4.27.3 起)"""
     try:
         from astrbot.core.platform.sources.qqofficial import (  # noqa: F401
             qqofficial_chunked_upload,
         )
     except ImportError:
-        return 10
-    return 30
+        return False
+    return True
 
 
 def qq_official_force_chunked_upload() -> bool:
@@ -291,16 +294,31 @@ class PluginConfig(ConfigNode):
         self.force_lowest_quality = bool(
             self.qq_official_mode and self.qq_official_lowest_quality
         )
+        # 官 Bot 模式下可播放视频的体积上限, 超过的视频改为文件发送; None 表示不转文件
+        self.video_file_threshold: int | None = None
         if self.qq_official_mode:
-            official_max_mb = min(
-                int(self.qq_official_video_max_mb), qq_official_upload_limit_mb()
+            mb = 1024 * 1024
+            playable_mb = min(
+                int(self.qq_official_video_max_mb), QQ_OFFICIAL_VIDEO_SOFT_LIMIT_MB
             )
-            self.max_size = min(self.max_size, official_max_mb * 1024 * 1024)
+            if qq_official_chunked_upload_supported():
+                # 超过可播放上限的视频改为文件发送, 下载上限放宽到文件硬上限
+                self.video_file_threshold = playable_mb * mb
+                self.max_size = min(self.max_size, QQ_OFFICIAL_FILE_HARD_LIMIT_MB * mb)
+            else:
+                playable_mb = min(playable_mb, QQ_OFFICIAL_BASE64_LIMIT_MB)
+                self.max_size = min(self.max_size, playable_mb * mb)
             logger.info(
-                f"[官Bot] 媒体体积上限 {official_max_mb} MB, "
+                f"[官Bot] 可播放视频上限 {playable_mb} MB, "
+                f"下载上限 {self.max_size // mb} MB, "
+                f"超限转文件: {self.video_file_threshold is not None}, "
                 f"强制最低清晰度: {self.force_lowest_quality}, "
                 f"视频分片上传: {qq_official_force_chunked_upload()}"
             )
+        # 挑清晰度时优先不超过的体积: 官 Bot 模式下尽量挑能直接播放的档位
+        self.prefer_video_size = min(
+            self.max_size, self.video_file_threshold or self.max_size
+        )
 
         tz = context.get_config().get("timezone")
         self.timezone = (

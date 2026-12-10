@@ -211,6 +211,27 @@ class BiliSpaceRenderer:
         }
 
 
+def space_summary(info: SpaceInfo) -> str:
+    """空间资料的文字摘要, 卡片发不出去 (渲染失败或关闭渲染) 时作为兜底文字"""
+    user = info.user
+    card = user.card
+    lines = [
+        (
+            f"粉丝 {fmt_count(user.follower)} · 关注 {fmt_count(card.attention)} · "
+            f"获赞 {fmt_count(user.like_num)} · 投稿 {fmt_count(user.archive_count)}"
+        )
+    ]
+    if card.official.title:
+        lines.append(f"认证: {card.official.title}")
+    if sign := card.sign.strip():
+        lines.append(f"签名: {sign}")
+    if info.videos:
+        lines.append("最近投稿:")
+        lines.extend(f"· {video.title}" for video in info.videos)
+    lines.append(info.url)
+    return "\n".join(lines)
+
+
 def space_image_urls(info: SpaceInfo) -> tuple[str, str, list[str]]:
     """头像、头图、投稿封面都按卡片里的显示尺寸取缩略图, 少下点流量"""
     card = info.user.card
