@@ -20,6 +20,7 @@ from aiohttp import ClientError, ClientPayloadError, ClientSession, ClientTimeou
 from astrbot.api import logger
 from msgspec import Struct, convert
 from tqdm.asyncio import tqdm
+from yarl import URL
 
 from .config import PluginConfig
 from .constants import COMMON_HEADER
@@ -70,6 +71,39 @@ def auto_task(func: Callable[P, Coroutine[Any, Any, T]]) -> Callable[P, Task[T]]
 def _retrieve_exception(task: Task) -> None:
     if not task.cancelled():
         task.exception()
+
+
+def _resume_headers(headers: dict[str, str], start: int) -> dict[str, str]:
+    """从 start 处续传的请求头, 替换掉平台自带的 Range"""
+    if not start:
+        return headers
+    kept = {k: v for k, v in headers.items() if k.lower() != "range"}
+    return {**kept, "Range": f"bytes={start}-"}
+
+
+def _supports_range(response) -> bool:
+    """服务器允许续传; 压缩传输的长度对不上原文件, 不能续"""
+    return "Content-Encoding" not in response.headers and (
+        response.status == 206 or response.headers.get("Accept-Ranges") == "bytes"
+    )
+
+
+def _can_resume(response, start: int, total: int) -> bool:
+    """续传响应是否正好接在已下载部分后面; 换到别的镜像时靠总大小确认是同一个文件"""
+    return response.status == 206 and response.headers.get(
+        "Content-Range", ""
+    ).startswith(f"bytes {start}-{total - 1}/{total}")
+
+
+def _request_url(url: str) -> URL | str:
+    """保持直链原有的百分号编码
+
+    aiohttp 默认会把查询参数里的 %2F 之类还原再编码，按原始串校验签名的 CDN 会返回 403。
+    含空格或非 ASCII 字符的链接本身没编码过，仍交给 aiohttp 处理。
+    """
+    if url.isascii() and not any(char.isspace() for char in url):
+        return URL(url, encoded=True)
+    return url
 
 
 def describe_error(exc: BaseException) -> str:
@@ -130,8 +164,10 @@ class Downloader:
         # 正在下载中的文件 -> 下载任务，同一文件只下载一次
         self._inflight: dict[Path, Task[Path]] = {}
         # 用于流式下载的客户端
+        # 跳转地址同样保持原始编码，见 _request_url
         self.client = ClientSession(
-            timeout=ClientTimeout(total=self.cfg.download_timeout)
+            timeout=ClientTimeout(total=self.cfg.download_timeout),
+            requote_redirect_url=False,
         )
 
     async def close(self):
@@ -181,14 +217,26 @@ class Downloader:
         part_path = file_path.with_name(file_path.name + ".part")
         max_bytes = self.cfg.max_size
         attempts = max(self.cfg.download_retry_times + 1, len(urls))
+        # 断线后可以接着下的字节数和文件总大小, 0 表示只能从头下
+        resume_at = total = 0
         for attempt in range(attempts):
             url = urls[attempt % len(urls)]
             try:
                 async with self.client.get(
-                    url, headers=headers, allow_redirects=True, proxy=proxy
+                    _request_url(url),
+                    headers=_resume_headers(headers, resume_at),
+                    allow_redirects=True,
+                    proxy=proxy,
                 ) as response:
                     if response.status >= 400:
+                        if response.status == 416:
+                            resume_at = 0
                         raise ClientError(f"HTTP {response.status} {response.reason}")
+                    if resume_at and not _can_resume(response, resume_at, total):
+                        # 不支持续传的服务器会从头返回整个文件, 其余情况下次重新下
+                        resume_at = 0
+                        if response.status != 200:
+                            raise ClientError("续传内容与已下载部分对不上")
                     # 风控/验证页会以 200 + HTML 返回, 别把它当成媒体存下来
                     if (
                         response.content_type == "text/html"
@@ -199,15 +247,20 @@ class Downloader:
 
                     if content_length == 0:
                         raise ZeroSizeException
-                    if content_length and content_length > max_bytes:
+                    total = resume_at + content_length if content_length else 0
+                    if total > max_bytes:
                         logger.warning(
-                            f"媒体大小 {content_length / 1024 / 1024:.2f} MB 超过 {max_bytes / 1024 / 1024:.0f} MB, 取消下载 | url: {url}"
+                            f"媒体大小 {total / 1024 / 1024:.2f} MB 超过 {max_bytes / 1024 / 1024:.0f} MB, 取消下载 | url: {url}"
                         )
                         raise SizeLimitException
 
-                    downloaded = 0
-                    with self.get_progress_bar(file_path.name, content_length) as bar:
-                        async with aiofiles.open(part_path, "wb") as file:
+                    downloaded = resume_at
+                    resumable = total and _supports_range(response)
+                    with self.get_progress_bar(file_path.name, total or None) as bar:
+                        bar.update(resume_at)
+                        mode = "ab" if resume_at else "wb"
+                        resume_at = 0
+                        async with aiofiles.open(part_path, mode) as file:
                             async for chunk in response.content.iter_chunked(
                                 1024 * 1024
                             ):
@@ -216,13 +269,13 @@ class Downloader:
                                     raise SizeLimitException
                                 await file.write(chunk)
                                 bar.update(len(chunk))
+                                if resumable:
+                                    resume_at = downloaded
 
                     if downloaded == 0:
                         raise ZeroSizeException
-                    if content_length and downloaded < content_length:
-                        raise ClientPayloadError(
-                            f"数据不完整 {downloaded}/{content_length}"
-                        )
+                    if total and downloaded < total:
+                        raise ClientPayloadError(f"数据不完整 {downloaded}/{total}")
 
                 await to_thread(part_path.replace, file_path)
                 return file_path
@@ -235,11 +288,17 @@ class Downloader:
                     logger.warning(f"{exc.message} | url: {url}")
                 raise
             except (ClientError, TimeoutError, OSError) as exc:
-                await safe_unlink(part_path)
                 reason = describe_error(exc)
+                if not resume_at or attempt == attempts - 1:
+                    await safe_unlink(part_path)
                 if attempt < attempts - 1:
+                    resume_tip = (
+                        f", 从 {resume_at / 1024 / 1024:.1f} MB 处续传"
+                        if resume_at
+                        else ""
+                    )
                     logger.warning(
-                        f"下载失败: {reason}, 准备第 {attempt + 1} 次重试 | url: {url}"
+                        f"下载失败: {reason}, 准备第 {attempt + 1} 次重试{resume_tip} | url: {url}"
                     )
                     await sleep(1 + attempt)
                     continue
@@ -517,7 +576,20 @@ class Downloader:
         format: str | None = None,
         node: bool = False,
         file_stem: str | None = None,
+        format_sort: list[str] | None = None,
+        duration: float = 0,
     ) -> Path:
+        """不先取信息直接下载, 适合 m3u8 直链
+
+        Args:
+            format_sort: 画质偏好, 如 ["res:720"] 表示短边不超过 720 里最清晰的
+            duration: 调用方已知的时长 (秒), 超过上限时不下载
+        """
+        if duration > self.cfg.max_duration:
+            logger.warning(
+                f"媒体时长 {duration}s 超过 {self.cfg.max_duration}s, 取消下载 | url: {url}"
+            )
+            raise DurationLimitException
         file_stem = file_stem or generate_file_name(url)
         video_path = self.cfg.cache_dir / f"{file_stem}.mp4"
         if video_path.exists():
@@ -535,6 +607,8 @@ class Downloader:
         }
         if not opts["format"]:
             opts.pop("format")
+        if format_sort:
+            opts["format_sort"] = format_sort
         if headers:
             opts["http_headers"] = headers
         if proxy:

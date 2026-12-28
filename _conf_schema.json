@@ -1,199 +1,306 @@
 {
-    "whitelist": {
-        "description": "解析白名单",
-        "hint": "请填写会话ID (可用命令sid查看), 一旦添加了白名单，则只有白名单会话发的链接会触发解析，优先级比黑名单高。留空表示不限制",
-        "type": "list",
-        "default": []
+    "session": {
+        "description": "会话与名单",
+        "hint": "谁能触发解析：白名单、黑名单、防抖",
+        "type": "object",
+        "collapsed": true,
+        "items": {
+            "whitelist": {
+                "description": "解析白名单",
+                "hint": "填会话 ID（发送 /sid 可查看）。填了之后只有名单里的会话会触发解析，优先级高于黑名单；留空不限制",
+                "type": "list",
+                "default": []
+            },
+            "blacklist": {
+                "description": "解析黑名单",
+                "hint": "填会话 ID。名单里的会话不触发解析，也可以在会话里发送“开启解析”“关闭解析”快捷设置",
+                "type": "list",
+                "default": []
+            },
+            "debounce_interval": {
+                "description": "防抖秒数",
+                "hint": "同一会话在这段时间内不重复解析同一个链接。设为 0 关闭",
+                "type": "int",
+                "slider": {
+                    "min": 0,
+                    "max": 600,
+                    "step": 10
+                },
+                "default": 300
+            }
+        }
     },
-    "blacklist": {
-        "description": "解析黑名单",
-        "hint": "请填写会话ID (可用命令sid查看), 黑名单会话发的链接不会触发解析。可在会话中使用命令 “开启解析” 和 “关闭解析” 来快捷设置",
-        "type": "list",
-        "default": []
+    "mode": {
+        "description": "机器人模式",
+        "hint": "QQ 官方机器人适配、大模型工具模式、长图拼接",
+        "type": "object",
+        "collapsed": true,
+        "items": {
+            "qq_official_mode": {
+                "description": "官 Bot 适配模式",
+                "hint": "接入 QQ 官方机器人时开启。不再贴表情仲裁，不使用合并转发，命中链接后先发一句文字提示",
+                "type": "bool",
+                "default": false
+            },
+            "qq_official_lowest_quality": {
+                "description": "官 Bot 模式强制最低清晰度",
+                "hint": "无视各平台的清晰度设置，一律用最低档（抖音 540P、B站 360P、Iwara 360P），上传更快，不容易撞上体积和时间限制",
+                "type": "bool",
+                "default": true,
+                "condition": {
+                    "qq_official_mode": true
+                }
+            },
+            "qq_official_video_max_mb": {
+                "description": "官 Bot 可播放视频上限（MB）",
+                "hint": "超过这个大小的视频改成文件发送。腾讯的上限是 30 MB；AstrBot 4.27.3 之前的版本自动按 10 MB 处理，且不转文件",
+                "type": "int",
+                "slider": {
+                    "min": 5,
+                    "max": 30,
+                    "step": 5
+                },
+                "default": 30,
+                "condition": {
+                    "qq_official_mode": true
+                }
+            },
+            "llm_tool_mode": {
+                "description": "LLM 工具模式",
+                "hint": "开启后不再自动解析聊天里的链接，只在大模型调用工具时解析（parse_media_link）或搜索（search_media）",
+                "type": "bool",
+                "default": false
+            },
+            "image_merge_threshold": {
+                "description": "图集拼图阈值",
+                "hint": "只在官 Bot 模式和 LLM 工具模式下生效。一条结果的图片超过这个数量时，从上到下拼成长图发送，画质不变。设为 0 关闭",
+                "type": "int",
+                "slider": {
+                    "min": 0,
+                    "max": 20,
+                    "step": 1
+                },
+                "default": 4
+            }
+        }
     },
-    "arbiter": {
-        "description": "仲裁机制",
-        "hint": "仲裁机制：一个确保群内只有一个 Bot 对链接进行解析的机制，利用 QQ 贴表情来实现。 注意：此开关无效，所有插件使用者强制启用仲裁机制，以确保所有 Bot 遵循本插件的仲裁协议",
-        "type": "bool",
-        "default": true
+    "sending": {
+        "description": "发送方式",
+        "hint": "合并转发、信息卡片、音频形式、长文转文件、失败提示",
+        "type": "object",
+        "collapsed": true,
+        "items": {
+            "forward_threshold": {
+                "description": "转发阈值",
+                "hint": "消息条数达到这个数量时合并转发",
+                "type": "int",
+                "slider": {
+                    "min": 0,
+                    "max": 10,
+                    "step": 1
+                },
+                "default": 2
+            },
+            "single_heavy_render_card": {
+                "description": "单条重媒体仍渲染卡片",
+                "hint": "只有一个视频、音频或文件时，先发一张信息卡片，再等媒体下载完发出",
+                "type": "bool",
+                "default": false
+            },
+            "audio_to_file": {
+                "description": "音频以文件形式上传",
+                "hint": "开启时音频以文件形式发送，关闭时以语音形式发送",
+                "type": "bool",
+                "default": true
+            },
+            "long_text_threshold": {
+                "description": "长文转文件字数",
+                "hint": "正文达到这个字数时，聊天里只展示开头，全文整理成 .md 文件跟在后面。设为 0 关闭",
+                "type": "int",
+                "slider": {
+                    "min": 0,
+                    "max": 20000,
+                    "step": 500
+                },
+                "default": 3000
+            },
+            "show_download_fail_tip": {
+                "description": "提示下载失败项",
+                "hint": "关闭后不再发送“此项媒体下载失败”“超过文件大小限制”这类提示",
+                "type": "bool",
+                "default": true
+            }
+        }
     },
-    "qq_official_mode": {
-        "description": "官 Bot 适配模式",
-        "hint": "使用 QQ 官方机器人适配器时开启。开关开启后直接生效：不再使用贴表情仲裁，命中链接后会先发送文字提示，并彻底禁止构造合并转发节点；媒体交给 QQ 官方富媒体接口发送。",
-        "type": "bool",
-        "default": false
+    "network": {
+        "description": "下载与代理",
+        "hint": "代理地址、体积和时长上限、重试与超时",
+        "type": "object",
+        "collapsed": true,
+        "items": {
+            "proxy": {
+                "description": "代理地址",
+                "hint": "如 http://127.0.0.1:7890，留空直连。填好后还要在需要的平台里打开“使用代理”",
+                "type": "string",
+                "default": ""
+            },
+            "source_max_size": {
+                "description": "资源最大大小（MB）",
+                "hint": "超过这个体积的音视频不下载",
+                "type": "int",
+                "slider": {
+                    "min": 10,
+                    "max": 500,
+                    "step": 10
+                },
+                "default": 90
+            },
+            "source_max_minute": {
+                "description": "资源最大时长（分钟）",
+                "hint": "超过这个时长的音视频不下载",
+                "type": "int",
+                "slider": {
+                    "min": 1,
+                    "max": 60,
+                    "step": 1
+                },
+                "default": 15
+            },
+            "download_retry_times": {
+                "description": "下载失败重试次数",
+                "hint": "下载失败后最多再试几次",
+                "type": "int",
+                "slider": {
+                    "min": 0,
+                    "max": 5,
+                    "step": 1
+                },
+                "default": 2
+            },
+            "download_timeout": {
+                "description": "下载超时（秒）",
+                "hint": "下载视频、音频等大文件的时限，建议大一些",
+                "type": "int",
+                "slider": {
+                    "min": 10,
+                    "max": 600,
+                    "step": 10
+                },
+                "default": 280
+            },
+            "common_timeout": {
+                "description": "普通请求超时（秒）",
+                "hint": "读取网页和接口的时限",
+                "type": "int",
+                "slider": {
+                    "min": 5,
+                    "max": 60,
+                    "step": 1
+                },
+                "default": 15
+            }
+        }
     },
-    "qq_official_video_max_mb": {
-        "description": "官 Bot 可播放视频上限（MB）",
-        "hint": "仅官 Bot 适配模式生效。可直接播放的视频上限，最大按 30 MB 算（腾讯对 mp4 的软限制，超过会变成文件卡片）。超过这个大小的视频会自动改成文件发送，文件下载上限取“资源最大大小”，最多 200 MB。AstrBot 4.27.3 之前的版本只能 base64 直传，检测到时自动按 10 MB 处理且不转文件。",
-        "type": "int",
-        "slider": {
-            "min": 5,
-            "max": 30,
-            "step": 5
-        },
-        "default": 30
+    "search_translate": {
+        "description": "搜索与翻译",
+        "hint": "默认搜索平台、外语翻译",
+        "type": "object",
+        "collapsed": true,
+        "items": {
+            "search_default_platform": {
+                "description": "默认搜索平台",
+                "hint": "发送“找片 关键词”而没写平台时在哪里搜。抖音、快手、小红书、知乎、NGA 要先扫码登录或填写 Cookie；其他平台不登录就能搜，但要先在下面的平台列表里添加",
+                "type": "string",
+                "options": [
+                    "B站",
+                    "抖音",
+                    "快手",
+                    "小红书",
+                    "微博",
+                    "知乎",
+                    "A站",
+                    "油管",
+                    "NGA",
+                    "米游社",
+                    "TapTap",
+                    "Steam",
+                    "P站",
+                    "老福特"
+                ],
+                "default": "B站"
+            },
+            "translate_enable": {
+                "description": "翻译外语内容",
+                "hint": "用 AstrBot 的聊天模型翻译外语正文和评论，译文附在原文下面。会消耗模型额度，翻译失败时照常发原文",
+                "type": "bool",
+                "default": false
+            },
+            "translate_target": {
+                "description": "翻译成",
+                "type": "string",
+                "options": [
+                    "简体中文",
+                    "繁體中文",
+                    "English",
+                    "日本語",
+                    "한국어"
+                ],
+                "default": "简体中文",
+                "condition": {
+                    "translate_enable": true
+                }
+            },
+            "translate_provider": {
+                "description": "翻译使用的模型",
+                "hint": "留空使用 AstrBot 当前的默认聊天模型",
+                "type": "string",
+                "_special": "select_provider",
+                "default": "",
+                "condition": {
+                    "translate_enable": true
+                }
+            }
+        }
     },
-    "qq_official_lowest_quality": {
-        "description": "官 Bot 模式强制最低清晰度",
-        "hint": "仅官 Bot 适配模式生效。开启后无视各解析器的清晰度配置，一律用最低档（抖音 540P、B站 360P、Iwara 360P）：文件小、上传快，不容易撞上传限制和被动回复 5 分钟时效。",
-        "type": "bool",
-        "default": true
-    },
-    "image_merge_threshold": {
-        "description": "图集拼图阈值",
-        "hint": "官 Bot 适配模式和 LLM 工具模式下（没有合并转发可用），一条解析结果里的图片超过这个数量时，会按原比例拼成一张长图发送，只占一条消息。官 Bot 每条消息最多被动回复 5 次，默认 4 刚好留出开头的提示。设为 0 关闭。",
-        "type": "int",
-        "slider": {
-            "min": 0,
-            "max": 20,
-            "step": 1
-        },
-        "default": 4
-    },
-    "llm_tool_mode": {
-        "description": "LLM 工具模式",
-        "hint": "开启后不再监听消息主动解析链接，也不会贴表情或发送开始解析提示。仅在 LLM 调用 parse_media_link 工具时解析，视频和图片直接发送到当前会话，成功状态返回给 LLM。",
-        "type": "bool",
-        "default": false
-    },
-    "render_engine": {
-        "description": "HTML 渲染引擎",
-        "hint": "B站视频海报、小红书 / 推特 / 油管卡片和评论区图片用 HTML 模板渲染。自动：优先本地 Playwright（首次使用会自动下载约 150 MB 的 Chromium，Linux 缺系统库时请手动执行 playwright install --with-deps chromium），不可用时退回 AstrBot 自带的网络文转图接口；也可以强制指定其中一种。",
-        "type": "string",
-        "options": [
-            "auto",
-            "playwright",
-            "astrbot"
-        ],
-        "labels": [
-            "自动（优先本地 Playwright）",
-            "本地 Playwright",
-            "AstrBot 网络渲染"
-        ],
-        "default": "auto"
-    },
-    "debounce_interval": {
-        "description": "防抖秒数",
-        "hint": "防抖机制：同一个会话下，防抖时间内不解析那些已经解析过的链接。设为 0 表示不启用防抖机制",
-        "type": "int",
-        "slider": {
-            "min": 0,
-            "max": 600,
-            "step": 10
-        },
-        "default": 300
-    },
-    "source_max_size": {
-        "description": "资源最大大小",
-        "hint": "允许下载的音视频最大体积，单位 MB",
-        "type": "int",
-        "slider": {
-            "min": 10,
-            "max": 500,
-            "step": 10
-        },
-        "default": 90
-    },
-    "source_max_minute": {
-        "description": "资源最大时长（分钟）",
-        "hint": "允许下载的音视频最大时长，超过则不解析",
-        "type": "int",
-        "slider": {
-            "min": 1,
-            "max": 60,
-            "step": 1
-        },
-        "default": 15
-    },
-    "audio_to_file": {
-        "description": "音频以文件形式上传",
-        "hint": "是否将解析到的音频文件用文件形式上传，而不是语音形式",
-        "type": "bool",
-        "default": true
-    },
-    "single_heavy_render_card": {
-        "description": "单条重媒体仍渲染卡片",
-        "hint": "重媒体是指：视频、音频、文件。重媒体下载和发送较为耗时，有需者可以打开此开关让插件先渲染一个信息卡片发出来，追求简洁者请不要开启",
-        "type": "bool",
-        "default": false
-    },
-    "forward_threshold": {
-        "description": "转发阈值",
-        "hint": "硬性要求：解析生成的消息条数达到此阈值时，将消息合并转发",
-        "type": "int",
-        "slider": {
-            "min": 0,
-            "max": 10,
-            "step": 1
-        },
-        "default": 2
-    },
-    "show_download_fail_tip": {
-        "description": "提示下载失败项",
-        "hint": "关闭后将不再发送与下载失败相关的提示（如“此项媒体下载失败”、“超过文件大小限制”等）",
-        "type": "bool",
-        "default": true
-    },
-    "download_timeout": {
-        "description": "下载请求超时秒数",
-        "hint": "下载视频、音频等较大文件时的请求超时时间，单位秒。 建议设置大一点，视频、音频较大时下载耗时较长",
-        "type": "int",
-        "slider": {
-            "min": 10,
-            "max": 600,
-            "step": 10
-        },
-        "default": 280
-    },
-    "download_retry_times": {
-        "description": "下载失败重试次数",
-        "hint": "下载失败时，最多重试的次数",
-        "type": "int",
-        "slider": {
-            "min": 0,
-            "max": 5,
-            "step": 1
-        },
-        "default": 2
-    },
-    "common_timeout": {
-        "description": "普通请求超时时间",
-        "hint": "普通请求超时时间，单位秒。用于一些普通的请求 ",
-        "type": "int",
-        "slider": {
-            "min": 5,
-            "max": 60,
-            "step": 1
-        },
-        "default": 15
-    },
-    "proxy": {
-        "description": "代理地址",
-        "hint": "如 http://127.0.0.1:7890, 留空则直连。配置代理地址后, 请在各个解析器中再配置是否使用代理",
-        "type": "string",
-        "default": ""
-    },
-    "clean_cron": {
-        "description": "自动清理缓存的触发周期",
-        "hint": "使用 Cron 表达式（分 时 日 月 周）定义。例如：“30 2 * * *” 表示每天 2:30 。留空表示禁用自动清理",
-        "type": "string",
-        "default": "30 2 * * *"
+    "render_cache": {
+        "description": "渲染与缓存",
+        "hint": "截图引擎、自动清理时间",
+        "type": "object",
+        "collapsed": true,
+        "items": {
+            "render_engine": {
+                "description": "HTML 渲染引擎",
+                "hint": "海报、卡片和评论图用什么截图。自动：优先本地 Playwright（首次使用会下载约 150 MB 的 Chromium），不可用时改用 AstrBot 的网络文转图",
+                "type": "string",
+                "options": [
+                    "auto",
+                    "playwright",
+                    "astrbot"
+                ],
+                "labels": [
+                    "自动（优先本地 Playwright）",
+                    "本地 Playwright",
+                    "AstrBot 网络渲染"
+                ],
+                "default": "auto"
+            },
+            "clean_cron": {
+                "description": "自动清理缓存的时间",
+                "hint": "Cron 表达式（分 时 日 月 周），如 30 2 * * * 表示每天 2:30。留空不自动清理",
+                "type": "string",
+                "default": "30 2 * * *"
+            }
+        }
     },
     "parsers_template": {
-        "description": "解析器",
+        "description": "平台列表",
         "type": "template_list",
-        "hint": "配置各个解析器, 没配置的解析器将不会被启用, 请勿添加相同的解析器",
+        "hint": "点“添加”加入平台，点开卡片修改它的设置。没加入的平台不解析，同一个平台不要重复添加",
         "templates": {
             "bilibili": {
                 "name": "B站解析器",
+                "hint": "视频、番剧、动态、图文、专栏、直播间、个人空间；可扫码登录",
                 "items": {
-                    "miniapp_parse_enable": {
-                        "description": "B站卡片/小程序解析",
-                        "hint": "默认关闭，不影响普通链接和 BV 号。开启后，有链接的卡片直接解析；仅有标题的官 Bot 卡片通过搜索匹配，多个同名结果或标题截断时不解析。搜索结果不完整，单个同名结果仍可能误匹配。",
-                        "type": "bool",
-                        "default": false
-                    },
                     "enable": {
                         "description": "启用",
                         "type": "bool",
@@ -209,21 +316,6 @@
                         "hint": "选填。B站访客态评论接口通常只返回 3 条；需要更多评论时请填写有效 Cookie，或使用“登录B站”命令扫码登录。",
                         "type": "text",
                         "default": ""
-                    },
-                    "video_codec_list": {
-                        "description": "B站视频编码",
-                        "hint": "优先下载的编码类型，可选：AVC、AV1、HEV。失败时会按列表依次回退",
-                        "type": "list",
-                        "options": [
-                            "AVC",
-                            "AV1",
-                            "HEV"
-                        ],
-                        "default": [
-                            "AVC",
-                            "AV1",
-                            "HEV"
-                        ]
                     },
                     "video_quality": {
                         "description": "B站视频分辨率",
@@ -257,81 +349,139 @@
                         ],
                         "default": "_720P"
                     },
+                    "video_codec_list": {
+                        "description": "B站视频编码",
+                        "hint": "优先下载的编码类型，可选：AVC、AV1、HEV。失败时会按列表依次回退",
+                        "type": "list",
+                        "options": [
+                            "AVC",
+                            "AV1",
+                            "HEV"
+                        ],
+                        "default": [
+                            "AVC",
+                            "AV1",
+                            "HEV"
+                        ]
+                    },
                     "poster_render_enable": {
                         "description": "渲染视频海报",
-                        "hint": "开启后，B站视频解析会先发一张海报：封面、标题、UP 主、播放 / 弹幕 / 点赞 / 投币 / 收藏 / 转发 / 评论数据和简介，随后再发视频。渲染失败会退回默认卡片。个人空间链接的空间卡片同样受此开关控制，关闭后只发文字简介。",
+                        "hint": "先发一张海报（封面、标题、UP 主、播放数据和简介），再发视频。个人空间卡片也由它控制",
                         "type": "bool",
                         "default": true
                     },
-                    "comment_render_enable": {
-                        "description": "渲染评论区图片",
-                        "hint": "开启后，B站视频解析会额外发送一张 B站原生风格的评论区图片（含楼中楼）；主视频解析失败与否不依赖评论区渲染。",
-                        "type": "bool",
-                        "default": true
-                    },
-                    "comment_show_replies": {
-                        "description": "评论区显示楼中楼",
-                        "hint": "每条热评下方展示接口返回的前几条回复（与 B站网页一致，通常 3 条），关闭后只展示一级评论。",
-                        "type": "bool",
-                        "default": true
-                    },
-                    "comment_limit": {
-                        "description": "评论展示数量",
-                        "hint": "评论区图片最多展示的评论条数。",
-                        "type": "int",
-                        "slider": {
-                            "min": 1,
-                            "max": 20,
-                            "step": 1
-                        },
-                        "default": 9
-                    },
-                    "comment_filter_text": {
-                        "description": "过滤广告文本评论",
-                        "hint": "过滤疑似引流、联系方式、推广短链等评论。",
-                        "type": "bool",
-                        "default": true
-                    },
-                    "comment_filter_qr": {
-                        "description": "过滤二维码图片评论",
-                        "hint": "可选功能；仅在环境已安装 opencv-python 和 numpy 时生效，缺依赖时会自动降级为不过滤。",
+                    "miniapp_parse_enable": {
+                        "description": "B站卡片/小程序解析",
+                        "hint": "开启后也解析B站分享卡片和小程序。官 Bot 收到的卡片只有标题，靠搜索匹配，偶尔可能认错视频。普通链接和 BV 号不受影响",
                         "type": "bool",
                         "default": false
                     },
-                    "comment_qr_check_max": {
-                        "description": "二维码检查上限",
-                        "hint": "单次评论抓取最多检查多少张短文本配图，避免二维码识别拖慢解析。",
-                        "type": "int",
-                        "slider": {
-                            "min": 0,
-                            "max": 10,
-                            "step": 1
-                        },
-                        "default": 4
+                    "comment": {
+                        "description": "评论区图片",
+                        "hint": "把热门评论渲染成一张图，跟着作品一起发",
+                        "type": "object",
+                        "items": {
+                            "comment_render_enable": {
+                                "description": "渲染评论区图片",
+                                "hint": "额外发一张 B站风格的评论区图片；读取失败时跳过，不影响作品解析",
+                                "type": "bool",
+                                "default": true
+                            },
+                            "comment_limit": {
+                                "description": "评论展示数量",
+                                "hint": "评论区图片最多展示的评论条数。",
+                                "type": "int",
+                                "slider": {
+                                    "min": 1,
+                                    "max": 20,
+                                    "step": 1
+                                },
+                                "default": 9,
+                                "condition": {
+                                    "comment.comment_render_enable": true
+                                }
+                            },
+                            "comment_show_replies": {
+                                "description": "评论区显示楼中楼",
+                                "hint": "每条热评下面展示前几条回复，关闭后只展示一级评论",
+                                "type": "bool",
+                                "default": true,
+                                "condition": {
+                                    "comment.comment_render_enable": true
+                                }
+                            },
+                            "comment_merge_with_video": {
+                                "description": "评论图与主视频同一合并转发",
+                                "hint": "开启后评论图和视频放进同一个合并转发；关闭时评论图拼在海报下面，没开海报就单独发。官 Bot 模式下不使用合并转发",
+                                "type": "bool",
+                                "default": false,
+                                "condition": {
+                                    "comment.comment_render_enable": true
+                                }
+                            },
+                            "comment_filter_text": {
+                                "description": "过滤广告文本评论",
+                                "hint": "过滤疑似引流、联系方式、推广短链等评论。",
+                                "type": "bool",
+                                "default": true,
+                                "condition": {
+                                    "comment.comment_render_enable": true
+                                }
+                            },
+                            "comment_filter_qr": {
+                                "description": "过滤二维码图片评论",
+                                "hint": "需要自行安装 opencv-python 和 numpy，没装时不过滤",
+                                "type": "bool",
+                                "default": false,
+                                "condition": {
+                                    "comment.comment_render_enable": true
+                                }
+                            },
+                            "comment_qr_check_max": {
+                                "description": "二维码检查上限",
+                                "hint": "每次最多检查几张配图，避免拖慢解析",
+                                "type": "int",
+                                "slider": {
+                                    "min": 0,
+                                    "max": 10,
+                                    "step": 1
+                                },
+                                "default": 4,
+                                "condition": {
+                                    "comment.comment_render_enable": true,
+                                    "comment.comment_filter_qr": true
+                                }
+                            }
+                        }
                     },
-                    "comment_merge_with_video": {
-                        "description": "评论图与主视频同一合并转发",
-                        "hint": "开启后，B站视频和评论区图片会进入同一个合并转发消息；关闭时评论图拼在视频海报下面，未开启海报时单独发送。官 Bot 适配模式下此项不会启用合并转发。",
-                        "type": "bool",
-                        "default": false
+                    "gallery": {
+                        "description": "图集与实况图",
+                        "hint": "图集里的实况片段怎么取、怎么发",
+                        "type": "object",
+                        "items": {
+                            "live_photo_enable": {
+                                "description": "解析实况图",
+                                "hint": "开启时获取实况图的动态片段；关闭后只取静态图片",
+                                "type": "bool",
+                                "default": true
+                            },
+                            "live_photo_merge_video": {
+                                "description": "实况图集合成一条视频",
+                                "hint": "含实况图的图集按顺序合成一个 MP4：静态图停 2 秒，实况保留原声，需要 FFmpeg，失败时改发静态图。关闭后逐条发送",
+                                "type": "bool",
+                                "default": true,
+                                "condition": {
+                                    "gallery.live_photo_enable": true
+                                }
+                            }
+                        }
                     }
                 }
             },
             "douyin": {
                 "name": "抖音解析器",
+                "hint": "视频、图集、实况图、直播间、汽水音乐；可扫码登录",
                 "items": {
-                    "live_photo_enable": {
-                        "description": "解析实况动图",
-                        "hint": "开启时获取实况视频；关闭后仅取静态图片，不启动浏览器补取实况",
-                        "type": "bool",
-                        "default": true
-                    },
-                    "gallery_merge_video": {
-                        "description": "图集合并为一条视频",
-                        "hint": "单张静态图直接发送；两张纯静态图成功获取 BGM 时合成，否则直接发送；含实况动图或图片总数达到三张时，按原顺序合成一个 MP4，附带原作品 BGM（可获取时），静态图停留 2 秒，需要 FFmpeg。关闭实况解析后按纯静态图处理。评论仍由评论开关控制",
-                        "type": "bool",
-                        "default": false
-                    },
                     "enable": {
                         "description": "启用",
                         "type": "bool",
@@ -344,7 +494,7 @@
                     },
                     "cookies": {
                         "description": "Cookies",
-                        "hint": "选填",
+                        "hint": "选填。可发送“扫码登录 抖音”自动填写",
                         "type": "text",
                         "default": ""
                     },
@@ -364,39 +514,75 @@
                         ],
                         "default": "1080p"
                     },
-                    "comment_render_enable": {
-                        "description": "渲染评论区图片",
-                        "hint": "读取抖音网页评论并生成图片，需要本地 Chromium；无法读取时跳过评论，不影响作品解析",
-                        "type": "bool",
-                        "default": true
+                    "comment": {
+                        "description": "评论区图片",
+                        "hint": "把热门评论渲染成一张图，跟着作品一起发",
+                        "type": "object",
+                        "items": {
+                            "comment_render_enable": {
+                                "description": "渲染评论区图片",
+                                "hint": "读取抖音网页评论并生成图片，需要本地 Chromium；无法读取时跳过评论，不影响作品解析",
+                                "type": "bool",
+                                "default": true
+                            },
+                            "comment_limit": {
+                                "description": "评论展示数量",
+                                "hint": "最多展示的热门评论数（0–20）；受抖音接口可见范围限制",
+                                "type": "int",
+                                "slider": {
+                                    "min": 0,
+                                    "max": 20,
+                                    "step": 1
+                                },
+                                "default": 9,
+                                "condition": {
+                                    "comment.comment_render_enable": true
+                                }
+                            },
+                            "comment_show_replies": {
+                                "description": "评论区显示楼中楼",
+                                "hint": "展示评论接口附带的部分回复；接口未提供的回复仅显示总数",
+                                "type": "bool",
+                                "default": true,
+                                "condition": {
+                                    "comment.comment_render_enable": true
+                                }
+                            },
+                            "comment_merge_with_video": {
+                                "description": "评论图与主视频同一合并转发",
+                                "hint": "将作品和评论图片放入同一组合并转发；关闭时评论单独发送",
+                                "type": "bool",
+                                "default": false,
+                                "condition": {
+                                    "comment.comment_render_enable": true
+                                }
+                            }
+                        }
                     },
-                    "comment_show_replies": {
-                        "description": "评论区显示楼中楼",
-                        "hint": "展示评论接口附带的部分回复；接口未提供的回复仅显示总数",
-                        "type": "bool",
-                        "default": true
-                    },
-                    "comment_limit": {
-                        "description": "评论展示数量",
-                        "hint": "最多展示的热门评论数（0–20）；受抖音接口可见范围限制",
-                        "type": "int",
-                        "slider": {
-                            "min": 0,
-                            "max": 20,
-                            "step": 1
-                        },
-                        "default": 9
-                    },
-                    "comment_merge_with_video": {
-                        "description": "评论图与主视频同一合并转发",
-                        "hint": "将作品和评论图片放入同一组合并转发；关闭时评论单独发送",
-                        "type": "bool",
-                        "default": false
+                    "gallery": {
+                        "description": "图集与实况图",
+                        "hint": "图集里的实况片段怎么取、怎么发",
+                        "type": "object",
+                        "items": {
+                            "live_photo_enable": {
+                                "description": "解析实况动图",
+                                "hint": "开启时获取实况视频，关闭后只取静态图片",
+                                "type": "bool",
+                                "default": true
+                            },
+                            "gallery_merge_video": {
+                                "description": "图集合并为一条视频",
+                                "hint": "含实况图或三张以上图片时，按顺序合成一个 MP4 并配上原作品 BGM，静态图停 2 秒，需要 FFmpeg；两张静态图有 BGM 才合成，单张直接发",
+                                "type": "bool",
+                                "default": false
+                            }
+                        }
                     }
                 }
             },
             "kuaishou": {
                 "name": "快手解析器",
+                "hint": "视频、图集；可扫码登录",
                 "items": {
                     "enable": {
                         "description": "启用",
@@ -410,14 +596,64 @@
                     },
                     "cookies": {
                         "description": "Cookies",
-                        "hint": "选填",
+                        "hint": "选填。可发送“扫码登录 快手”自动填写",
                         "type": "text",
                         "default": ""
+                    },
+                    "comment": {
+                        "description": "评论区图片",
+                        "hint": "把热门评论渲染成一张图，跟着作品一起发",
+                        "type": "object",
+                        "items": {
+                            "comment_render_enable": {
+                                "description": "渲染评论区图片",
+                                "hint": "读取热门评论并生成图片，跟在作品后面单独发送；读取失败时跳过，不影响作品解析",
+                                "type": "bool",
+                                "default": true
+                            },
+                            "comment_limit": {
+                                "description": "评论展示数量",
+                                "hint": "最多展示的热门评论数（0–20），设为 0 关闭",
+                                "type": "int",
+                                "slider": {
+                                    "min": 0,
+                                    "max": 20,
+                                    "step": 1
+                                },
+                                "default": 9,
+                                "condition": {
+                                    "comment.comment_render_enable": true
+                                }
+                            },
+                            "comment_show_replies": {
+                                "description": "评论区显示楼中楼",
+                                "hint": "展示评论接口附带的部分回复；接口未提供的回复仅显示总数",
+                                "type": "bool",
+                                "default": true,
+                                "condition": {
+                                    "comment.comment_render_enable": true
+                                }
+                            }
+                        }
+                    },
+                    "gallery": {
+                        "description": "图集",
+                        "hint": "图集怎么发",
+                        "type": "object",
+                        "items": {
+                            "gallery_merge_video": {
+                                "description": "图集合并为一条视频",
+                                "hint": "把图集按顺序合成一个 MP4 并配上原作品 BGM，静态图停留 2 秒，需要 FFmpeg；两张图且没有 BGM 时直接发图片。快手分享页只给静态图，拿不到实况片段",
+                                "type": "bool",
+                                "default": false
+                            }
+                        }
                     }
                 }
             },
             "shipinhao": {
                 "name": "微信视频号解析器",
+                "hint": "视频号视频，需要腾讯元宝 Cookie；可扫码登录",
                 "items": {
                     "enable": {
                         "description": "启用",
@@ -431,7 +667,7 @@
                     },
                     "cookies": {
                         "description": "腾讯元宝 Cookie",
-                        "hint": "解析视频号视频必填：登录 yuanbao.tencent.com 后复制其 Cookie 粘贴于此（借元宝登录态换取视频直链）",
+                        "hint": "必填：登录 yuanbao.tencent.com 后复制 Cookie 粘贴到这里，用来换取视频地址。可发送“扫码登录 视频号”自动填写",
                         "type": "text",
                         "default": ""
                     }
@@ -439,6 +675,7 @@
             },
             "weibo": {
                 "name": "微博解析器",
+                "hint": "微博正文、视频、头条文章；可扫码登录",
                 "items": {
                     "enable": {
                         "description": "启用",
@@ -452,14 +689,73 @@
                     },
                     "cookies": {
                         "description": "Cookies",
-                        "hint": "选填",
+                        "hint": "选填。可发送“扫码登录 微博”自动填写",
                         "type": "text",
                         "default": ""
+                    },
+                    "comment": {
+                        "description": "评论区图片",
+                        "hint": "把热门评论渲染成一张图，跟着作品一起发",
+                        "type": "object",
+                        "items": {
+                            "comment_render_enable": {
+                                "description": "渲染评论区图片",
+                                "hint": "读取热门评论并生成图片，跟在作品后面单独发送；读取失败时跳过，不影响作品解析",
+                                "type": "bool",
+                                "default": true
+                            },
+                            "comment_limit": {
+                                "description": "评论展示数量",
+                                "hint": "最多展示的热门评论数（0–20），设为 0 关闭",
+                                "type": "int",
+                                "slider": {
+                                    "min": 0,
+                                    "max": 20,
+                                    "step": 1
+                                },
+                                "default": 9,
+                                "condition": {
+                                    "comment.comment_render_enable": true
+                                }
+                            },
+                            "comment_show_replies": {
+                                "description": "评论区显示楼中楼",
+                                "hint": "展示评论接口附带的部分回复；接口未提供的回复仅显示总数",
+                                "type": "bool",
+                                "default": true,
+                                "condition": {
+                                    "comment.comment_render_enable": true
+                                }
+                            }
+                        }
+                    },
+                    "gallery": {
+                        "description": "图集与实况图",
+                        "hint": "图集里的实况片段怎么取、怎么发",
+                        "type": "object",
+                        "items": {
+                            "live_photo_enable": {
+                                "description": "解析实况图",
+                                "hint": "开启时获取实况图的动态片段；关闭后只取静态图片",
+                                "type": "bool",
+                                "default": true
+                            },
+                            "live_photo_merge_video": {
+                                "description": "实况图集合成一条视频",
+                                "hint": "含实况图的图集按顺序合成一个 MP4：静态图停 2 秒，实况保留原声，需要 FFmpeg，失败时改发静态图。关闭后逐条发送",
+                                "type": "bool",
+                                "default": true,
+                                "condition": {
+                                    "gallery.live_photo_enable": true
+                                }
+                            }
+                        }
                     }
                 }
             },
             "xhs": {
                 "name": "小红书解析器",
+                "hint": "图文和视频笔记；可扫码登录",
                 "items": {
                     "enable": {
                         "description": "启用",
@@ -473,26 +769,59 @@
                     },
                     "cookies": {
                         "description": "Cookies",
-                        "hint": "选填，不填也能解析；分享页请求被风控时可以填上试试",
+                        "hint": "选填，不填也能解析；分享页请求被风控时可以填上试试。可发送“扫码登录 小红书”自动填写",
                         "type": "text",
                         "default": ""
                     },
-                    "comment_render_enable": {
-                        "description": "渲染评论区图片",
-                        "hint": "图文笔记的热评拼在文案卡片下面，视频笔记的热评单独发一张图。只能拿到分享页公开的热评（通常 5 条），评论区为空时跳过",
-                        "type": "bool",
-                        "default": true
+                    "comment": {
+                        "description": "评论区图片",
+                        "hint": "把热门评论渲染成一张图，跟着作品一起发",
+                        "type": "object",
+                        "items": {
+                            "comment_render_enable": {
+                                "description": "渲染评论区图片",
+                                "hint": "图文笔记的热评拼在文案卡片下面，视频笔记的热评单独发一张图。只能拿到分享页公开的热评（通常 5 条），评论区为空时跳过",
+                                "type": "bool",
+                                "default": true
+                            },
+                            "comment_show_replies": {
+                                "description": "评论区显示楼中楼",
+                                "hint": "展示分享页给出的部分回复",
+                                "type": "bool",
+                                "default": true,
+                                "condition": {
+                                    "comment.comment_render_enable": true
+                                }
+                            }
+                        }
                     },
-                    "comment_show_replies": {
-                        "description": "评论区显示楼中楼",
-                        "hint": "展示分享页给出的部分回复",
-                        "type": "bool",
-                        "default": true
+                    "gallery": {
+                        "description": "图集与实况图",
+                        "hint": "图集里的实况片段怎么取、怎么发",
+                        "type": "object",
+                        "items": {
+                            "live_photo_enable": {
+                                "description": "解析实况图",
+                                "hint": "开启时获取实况图的动态片段；关闭后只取静态图片",
+                                "type": "bool",
+                                "default": true
+                            },
+                            "live_photo_merge_video": {
+                                "description": "实况图集合成一条视频",
+                                "hint": "含实况图的图集按顺序合成一个 MP4：静态图停 2 秒，实况保留原声，需要 FFmpeg，失败时改发静态图。关闭后逐条发送",
+                                "type": "bool",
+                                "default": true,
+                                "condition": {
+                                    "gallery.live_photo_enable": true
+                                }
+                            }
+                        }
                     }
                 }
             },
             "xiaoheihe": {
                 "name": "小黑盒解析器",
+                "hint": "帖子、游戏详情；可扫码登录",
                 "items": {
                     "enable": {
                         "description": "启用",
@@ -506,31 +835,95 @@
                     },
                     "cookies": {
                         "description": "Cookies",
-                        "hint": "选填",
+                        "hint": "选填。可发送“扫码登录 小黑盒”自动填写",
                         "type": "text",
                         "default": ""
                     },
                     "show_body_text": {
                         "description": "显示正文内容",
-                        "hint": "开启后，小黑盒帖子的正文将作为独立文本消息参与发送或合并转发。",
+                        "hint": "开启后，小黑盒帖子的正文文字和图片按原文顺序发送或合并转发；关闭后只发图片和视频。",
                         "type": "bool",
                         "default": true
                     },
                     "video_send_mode": {
                         "description": "视频发送模式",
-                        "hint": "仅影响小黑盒视频：不发送视频、只发送第一个视频、发送全部视频。",
+                        "hint": "只影响小黑盒帖子里的视频",
                         "type": "string",
                         "default": "first",
                         "options": [
                             "none",
                             "first",
                             "all"
+                        ],
+                        "labels": [
+                            "不发送",
+                            "只发第一个",
+                            "全部发送"
                         ]
+                    },
+                    "comment": {
+                        "description": "评论区图片",
+                        "hint": "把热门评论渲染成一张图，跟着作品一起发",
+                        "type": "object",
+                        "items": {
+                            "comment_render_enable": {
+                                "description": "渲染评论区图片",
+                                "hint": "读取热门评论并生成图片，跟在作品后面单独发送；读取失败时跳过，不影响作品解析。触发小黑盒人机验证时没有评论",
+                                "type": "bool",
+                                "default": true
+                            },
+                            "comment_limit": {
+                                "description": "评论展示数量",
+                                "hint": "最多展示的热门评论数（0–20），设为 0 关闭",
+                                "type": "int",
+                                "slider": {
+                                    "min": 0,
+                                    "max": 20,
+                                    "step": 1
+                                },
+                                "default": 9,
+                                "condition": {
+                                    "comment.comment_render_enable": true
+                                }
+                            },
+                            "comment_show_replies": {
+                                "description": "评论区显示楼中楼",
+                                "hint": "展示评论接口附带的部分回复；接口未提供的回复仅显示总数",
+                                "type": "bool",
+                                "default": true,
+                                "condition": {
+                                    "comment.comment_render_enable": true
+                                }
+                            }
+                        }
+                    },
+                    "gallery": {
+                        "description": "图集与实况图",
+                        "hint": "图集里的实况片段怎么取、怎么发",
+                        "type": "object",
+                        "items": {
+                            "live_photo_enable": {
+                                "description": "解析实况图",
+                                "hint": "开启时获取实况图的动态片段；关闭后只取静态图片",
+                                "type": "bool",
+                                "default": true
+                            },
+                            "live_photo_merge_video": {
+                                "description": "实况图集合成一条视频",
+                                "hint": "含实况图的图集按顺序合成一个 MP4：静态图停 2 秒，实况保留原声，需要 FFmpeg，失败时改发静态图。关闭后逐条发送",
+                                "type": "bool",
+                                "default": true,
+                                "condition": {
+                                    "gallery.live_photo_enable": true
+                                }
+                            }
+                        }
                     }
                 }
             },
             "zhihu": {
                 "name": "知乎解析器",
+                "hint": "回答、文章、问题，需要 Cookie；可扫码登录",
                 "items": {
                     "enable": {
                         "description": "启用",
@@ -544,14 +937,51 @@
                     },
                     "cookies": {
                         "description": "Cookies",
-                        "hint": "必填! 否则无法解析知乎内容",
+                        "hint": "必填! 否则无法解析知乎内容。可发送“扫码登录 知乎”自动填写",
                         "type": "text",
                         "default": ""
+                    },
+                    "comment": {
+                        "description": "评论区图片",
+                        "hint": "把热门评论渲染成一张图，跟着作品一起发",
+                        "type": "object",
+                        "items": {
+                            "comment_render_enable": {
+                                "description": "渲染评论区图片",
+                                "hint": "读取热门评论并生成图片，跟在作品后面单独发送；读取失败时跳过，不影响作品解析。知乎评论需要登录 Cookie，没有时不发送",
+                                "type": "bool",
+                                "default": true
+                            },
+                            "comment_limit": {
+                                "description": "评论展示数量",
+                                "hint": "最多展示的热门评论数（0–20），设为 0 关闭",
+                                "type": "int",
+                                "slider": {
+                                    "min": 0,
+                                    "max": 20,
+                                    "step": 1
+                                },
+                                "default": 9,
+                                "condition": {
+                                    "comment.comment_render_enable": true
+                                }
+                            },
+                            "comment_show_replies": {
+                                "description": "评论区显示楼中楼",
+                                "hint": "展示评论接口附带的部分回复；接口未提供的回复仅显示总数",
+                                "type": "bool",
+                                "default": true,
+                                "condition": {
+                                    "comment.comment_render_enable": true
+                                }
+                            }
+                        }
                     }
                 }
             },
-            "tiktok": {
-                "name": "Tiktok 解析器",
+            "wechat_article": {
+                "name": "公众号解析器",
+                "hint": "公众号文章",
                 "items": {
                     "enable": {
                         "description": "启用",
@@ -561,87 +991,13 @@
                     "use_proxy": {
                         "description": "使用代理",
                         "type": "bool",
-                        "default": true
-                    },
-                    "cookies": {
-                        "description": "Cookies",
-                        "hint": "选填",
-                        "type": "text",
-                        "default": ""
+                        "default": false
                     }
                 }
             },
-            "youtube": {
-                "name": "YouTube 解析器",
-                "items": {
-                    "enable": {
-                        "description": "启用",
-                        "type": "bool",
-                        "default": true
-                    },
-                    "use_proxy": {
-                        "description": "使用代理",
-                        "type": "bool",
-                        "default": true
-                    },
-                    "cookies": {
-                        "description": "Cookies",
-                        "hint": "必填! 同时注意油管Cookie有效期较短",
-                        "type": "text",
-                        "default": ""
-                    },
-                    "poster_render_enable": {
-                        "description": "渲染视频卡片",
-                        "hint": "开启后先发一张 YouTube 风格的视频卡片（封面与时长、标题、频道与订阅数、点赞 / 评论数、观看次数、发布日期和简介），再发送视频或音频；超过时长限制时只发卡片。关闭后沿用默认卡片。",
-                        "type": "bool",
-                        "default": true
-                    }
-                }
-            },
-            "instagram": {
-                "name": "Instagram 解析器",
-                "items": {
-                    "enable": {
-                        "description": "启用",
-                        "type": "bool",
-                        "default": true
-                    },
-                    "use_proxy": {
-                        "description": "使用代理",
-                        "type": "bool",
-                        "default": true
-                    },
-                    "cookies": {
-                        "description": "Cookies",
-                        "hint": "必填",
-                        "type": "text",
-                        "default": ""
-                    }
-                }
-            },
-            "twitter": {
-                "name": "Twitter 解析器",
-                "items": {
-                    "enable": {
-                        "description": "启用",
-                        "type": "bool",
-                        "default": true
-                    },
-                    "use_proxy": {
-                        "description": "使用代理",
-                        "type": "bool",
-                        "default": true
-                    },
-                    "poster_render_enable": {
-                        "description": "渲染推文卡片",
-                        "hint": "开启后先发一张 X 风格的推文卡片（头像与认证标、正文、配图宫格、引用推文、发布时间、浏览量和回复 / 转帖 / 喜欢 / 书签数），再发送原图和视频；纯文字推文只发卡片。数据来自 fxtwitter 公开接口，无需 Cookie。关闭后沿用默认卡片。",
-                        "type": "bool",
-                        "default": true
-                    }
-                }
-            },
-            "acfun": {
-                "name": "A站解析器",
+            "miyoushe": {
+                "name": "米游社解析器",
+                "hint": "帖子、千星奇域关卡",
                 "items": {
                     "enable": {
                         "description": "启用",
@@ -653,16 +1009,47 @@
                         "type": "bool",
                         "default": false
                     },
-                    "cookies": {
-                        "description": "Cookies",
-                        "hint": "选填",
-                        "type": "text",
-                        "default": ""
+                    "comment": {
+                        "description": "评论区图片",
+                        "hint": "把热门评论渲染成一张图，跟着作品一起发",
+                        "type": "object",
+                        "items": {
+                            "comment_render_enable": {
+                                "description": "渲染评论区图片",
+                                "hint": "读取热门评论并生成图片，跟在作品后面单独发送；读取失败时跳过，不影响作品解析",
+                                "type": "bool",
+                                "default": true
+                            },
+                            "comment_limit": {
+                                "description": "评论展示数量",
+                                "hint": "最多展示的热门评论数（0–20），设为 0 关闭",
+                                "type": "int",
+                                "slider": {
+                                    "min": 0,
+                                    "max": 20,
+                                    "step": 1
+                                },
+                                "default": 9,
+                                "condition": {
+                                    "comment.comment_render_enable": true
+                                }
+                            },
+                            "comment_show_replies": {
+                                "description": "评论区显示楼中楼",
+                                "hint": "展示评论接口附带的部分回复；接口未提供的回复仅显示总数",
+                                "type": "bool",
+                                "default": true,
+                                "condition": {
+                                    "comment.comment_render_enable": true
+                                }
+                            }
+                        }
                     }
                 }
             },
-            "ncm": {
-                "name": "网易云解析器",
+            "taptap": {
+                "name": "TapTap 解析器",
+                "hint": "动态、评价",
                 "items": {
                     "enable": {
                         "description": "启用",
@@ -674,16 +1061,215 @@
                         "type": "bool",
                         "default": false
                     },
-                    "cookies": {
-                        "description": "Cookies",
-                        "hint": "选填",
-                        "type": "text",
-                        "default": ""
+                    "comment": {
+                        "description": "评论区图片",
+                        "hint": "把热门评论渲染成一张图，跟着作品一起发",
+                        "type": "object",
+                        "items": {
+                            "comment_render_enable": {
+                                "description": "渲染评论区图片",
+                                "hint": "读取热门评论并生成图片，跟在作品后面单独发送；读取失败时跳过，不影响作品解析",
+                                "type": "bool",
+                                "default": true
+                            },
+                            "comment_limit": {
+                                "description": "评论展示数量",
+                                "hint": "最多展示的热门评论数（0–20），设为 0 关闭",
+                                "type": "int",
+                                "slider": {
+                                    "min": 0,
+                                    "max": 20,
+                                    "step": 1
+                                },
+                                "default": 9,
+                                "condition": {
+                                    "comment.comment_render_enable": true
+                                }
+                            },
+                            "comment_show_replies": {
+                                "description": "评论区显示楼中楼",
+                                "hint": "展示评论接口附带的部分回复；接口未提供的回复仅显示总数",
+                                "type": "bool",
+                                "default": true,
+                                "condition": {
+                                    "comment.comment_render_enable": true
+                                }
+                            }
+                        }
                     }
                 }
             },
             "nga": {
                 "name": "NGA解析器",
+                "hint": "帖子；可扫码登录",
+                "items": {
+                    "enable": {
+                        "description": "启用",
+                        "type": "bool",
+                        "default": true
+                    },
+                    "use_proxy": {
+                        "description": "使用代理",
+                        "type": "bool",
+                        "default": false
+                    },
+                    "cookies": {
+                        "description": "Cookies",
+                        "hint": "选填。可发送“扫码登录 NGA”自动填写",
+                        "type": "text",
+                        "default": ""
+                    },
+                    "comment": {
+                        "description": "评论区图片",
+                        "hint": "把热门评论渲染成一张图，跟着作品一起发",
+                        "type": "object",
+                        "items": {
+                            "comment_render_enable": {
+                                "description": "渲染评论区图片",
+                                "hint": "读取热门评论并生成图片，跟在作品后面单独发送；读取失败时跳过，不影响作品解析",
+                                "type": "bool",
+                                "default": true
+                            },
+                            "comment_limit": {
+                                "description": "评论展示数量",
+                                "hint": "最多展示的热门评论数（0–20），设为 0 关闭",
+                                "type": "int",
+                                "slider": {
+                                    "min": 0,
+                                    "max": 20,
+                                    "step": 1
+                                },
+                                "default": 9,
+                                "condition": {
+                                    "comment.comment_render_enable": true
+                                }
+                            },
+                            "comment_show_replies": {
+                                "description": "评论区显示楼中楼",
+                                "hint": "展示评论接口附带的部分回复；接口未提供的回复仅显示总数",
+                                "type": "bool",
+                                "default": true,
+                                "condition": {
+                                    "comment.comment_render_enable": true
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "lofter": {
+                "name": "老福特解析器",
+                "hint": "图文、视频、文章",
+                "items": {
+                    "enable": {
+                        "description": "启用",
+                        "type": "bool",
+                        "default": true
+                    },
+                    "use_proxy": {
+                        "description": "使用代理",
+                        "type": "bool",
+                        "default": false
+                    },
+                    "comment": {
+                        "description": "评论区图片",
+                        "hint": "把热门评论渲染成一张图，跟着作品一起发",
+                        "type": "object",
+                        "items": {
+                            "comment_render_enable": {
+                                "description": "渲染评论区图片",
+                                "hint": "读取热门评论并生成图片，跟在作品后面单独发送；读取失败时跳过，不影响作品解析",
+                                "type": "bool",
+                                "default": true
+                            },
+                            "comment_limit": {
+                                "description": "评论展示数量",
+                                "hint": "最多展示的热门评论数（0–20），设为 0 关闭",
+                                "type": "int",
+                                "slider": {
+                                    "min": 0,
+                                    "max": 20,
+                                    "step": 1
+                                },
+                                "default": 9,
+                                "condition": {
+                                    "comment.comment_render_enable": true
+                                }
+                            },
+                            "comment_show_replies": {
+                                "description": "评论区显示楼中楼",
+                                "hint": "展示评论接口附带的部分回复；接口未提供的回复仅显示总数",
+                                "type": "bool",
+                                "default": true,
+                                "condition": {
+                                    "comment.comment_render_enable": true
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "acfun": {
+                "name": "A站解析器",
+                "hint": "视频、动态",
+                "items": {
+                    "enable": {
+                        "description": "启用",
+                        "type": "bool",
+                        "default": true
+                    },
+                    "use_proxy": {
+                        "description": "使用代理",
+                        "type": "bool",
+                        "default": false
+                    },
+                    "cookies": {
+                        "description": "Cookies",
+                        "hint": "选填",
+                        "type": "text",
+                        "default": ""
+                    },
+                    "comment": {
+                        "description": "评论区图片",
+                        "hint": "把热门评论渲染成一张图，跟着作品一起发",
+                        "type": "object",
+                        "items": {
+                            "comment_render_enable": {
+                                "description": "渲染评论区图片",
+                                "hint": "读取热门评论并生成图片，跟在作品后面单独发送；读取失败时跳过，不影响作品解析",
+                                "type": "bool",
+                                "default": true
+                            },
+                            "comment_limit": {
+                                "description": "评论展示数量",
+                                "hint": "最多展示的热门评论数（0–20），设为 0 关闭",
+                                "type": "int",
+                                "slider": {
+                                    "min": 0,
+                                    "max": 20,
+                                    "step": 1
+                                },
+                                "default": 9,
+                                "condition": {
+                                    "comment.comment_render_enable": true
+                                }
+                            },
+                            "comment_show_replies": {
+                                "description": "评论区显示楼中楼",
+                                "hint": "展示评论接口附带的部分回复；接口未提供的回复仅显示总数",
+                                "type": "bool",
+                                "default": true,
+                                "condition": {
+                                    "comment.comment_render_enable": true
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "ncm": {
+                "name": "网易云解析器",
+                "hint": "单曲",
                 "items": {
                     "enable": {
                         "description": "启用",
@@ -705,6 +1291,7 @@
             },
             "iwara": {
                 "name": "Iwara解析器",
+                "hint": "视频、图片，可设置 R18 处理方式",
                 "items": {
                     "enable": {
                         "description": "启用",
@@ -756,7 +1343,355 @@
                         "default": "blur"
                     }
                 }
+            },
+            "youtube": {
+                "name": "YouTube 解析器",
+                "hint": "视频、音频，需要 Cookie 和代理",
+                "items": {
+                    "enable": {
+                        "description": "启用",
+                        "type": "bool",
+                        "default": true
+                    },
+                    "use_proxy": {
+                        "description": "使用代理",
+                        "type": "bool",
+                        "default": true
+                    },
+                    "cookies": {
+                        "description": "Cookies",
+                        "hint": "必填! 同时注意油管Cookie有效期较短",
+                        "type": "text",
+                        "default": ""
+                    },
+                    "poster_render_enable": {
+                        "description": "渲染视频卡片",
+                        "hint": "先发一张 YouTube 风格的卡片（封面、标题、频道、播放数据和简介），再发视频或音频；超过时长限制时只发卡片",
+                        "type": "bool",
+                        "default": true
+                    }
+                }
+            },
+            "twitter": {
+                "name": "Twitter 解析器",
+                "hint": "推文，需要代理",
+                "items": {
+                    "enable": {
+                        "description": "启用",
+                        "type": "bool",
+                        "default": true
+                    },
+                    "use_proxy": {
+                        "description": "使用代理",
+                        "type": "bool",
+                        "default": true
+                    },
+                    "poster_render_enable": {
+                        "description": "渲染推文卡片",
+                        "hint": "先发一张 X 风格的推文卡片，再发原图和视频；纯文字推文只发卡片。无需 Cookie",
+                        "type": "bool",
+                        "default": true
+                    },
+                    "comment": {
+                        "description": "评论区图片",
+                        "hint": "把热门评论渲染成一张图，跟着作品一起发",
+                        "type": "object",
+                        "items": {
+                            "comment_render_enable": {
+                                "description": "渲染评论区图片",
+                                "hint": "读取热门评论并生成图片，跟在作品后面单独发送；读取失败时跳过，不影响作品解析",
+                                "type": "bool",
+                                "default": true
+                            },
+                            "comment_limit": {
+                                "description": "评论展示数量",
+                                "hint": "最多展示的热门评论数（0–20），设为 0 关闭",
+                                "type": "int",
+                                "slider": {
+                                    "min": 0,
+                                    "max": 20,
+                                    "step": 1
+                                },
+                                "default": 9,
+                                "condition": {
+                                    "comment.comment_render_enable": true
+                                }
+                            },
+                            "comment_show_replies": {
+                                "description": "评论区显示楼中楼",
+                                "hint": "展示评论接口附带的部分回复；接口未提供的回复仅显示总数",
+                                "type": "bool",
+                                "default": true,
+                                "condition": {
+                                    "comment.comment_render_enable": true
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "tiktok": {
+                "name": "TikTok 解析器",
+                "hint": "视频、图文，需要代理",
+                "items": {
+                    "enable": {
+                        "description": "启用",
+                        "type": "bool",
+                        "default": true
+                    },
+                    "use_proxy": {
+                        "description": "使用代理",
+                        "type": "bool",
+                        "default": true
+                    },
+                    "cookies": {
+                        "description": "Cookies",
+                        "hint": "选填",
+                        "type": "text",
+                        "default": ""
+                    }
+                }
+            },
+            "instagram": {
+                "name": "Instagram 解析器",
+                "hint": "图文、视频、快拍，需要 Cookie 和代理",
+                "items": {
+                    "enable": {
+                        "description": "启用",
+                        "type": "bool",
+                        "default": true
+                    },
+                    "use_proxy": {
+                        "description": "使用代理",
+                        "type": "bool",
+                        "default": true
+                    },
+                    "cookies": {
+                        "description": "Cookies",
+                        "hint": "必填",
+                        "type": "text",
+                        "default": ""
+                    }
+                }
+            },
+            "pixiv": {
+                "name": "Pixiv 解析器",
+                "hint": "插画、漫画、动图、小说（仅全年龄），需要代理",
+                "items": {
+                    "enable": {
+                        "description": "启用",
+                        "type": "bool",
+                        "default": true
+                    },
+                    "use_proxy": {
+                        "description": "使用代理",
+                        "type": "bool",
+                        "default": true
+                    },
+                    "cookies": {
+                        "description": "Cookies",
+                        "hint": "选填。不填也能解析全年龄作品；R18 作品始终忽略",
+                        "type": "text",
+                        "default": ""
+                    },
+                    "comment": {
+                        "description": "评论区图片",
+                        "hint": "把热门评论渲染成一张图，跟着作品一起发",
+                        "type": "object",
+                        "items": {
+                            "comment_render_enable": {
+                                "description": "渲染评论区图片",
+                                "hint": "读取热门评论并生成图片，跟在作品后面单独发送；读取失败时跳过，不影响作品解析",
+                                "type": "bool",
+                                "default": true
+                            },
+                            "comment_limit": {
+                                "description": "评论展示数量",
+                                "hint": "最多展示的热门评论数（0–20），设为 0 关闭",
+                                "type": "int",
+                                "slider": {
+                                    "min": 0,
+                                    "max": 20,
+                                    "step": 1
+                                },
+                                "default": 9,
+                                "condition": {
+                                    "comment.comment_render_enable": true
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "steam": {
+                "name": "Steam 解析器",
+                "hint": "商店页，需要代理",
+                "items": {
+                    "enable": {
+                        "description": "启用",
+                        "type": "bool",
+                        "default": true
+                    },
+                    "use_proxy": {
+                        "description": "使用代理",
+                        "type": "bool",
+                        "default": true
+                    },
+                    "comment": {
+                        "description": "玩家评测图片",
+                        "hint": "把最有用的评测渲染成一张图，跟着商店信息一起发",
+                        "type": "object",
+                        "items": {
+                            "comment_render_enable": {
+                                "description": "渲染玩家评测图片",
+                                "hint": "读取最有用的简体中文评测并生成图片，跟在商店信息后面单独发送；读取失败时跳过",
+                                "type": "bool",
+                                "default": true
+                            },
+                            "comment_limit": {
+                                "description": "评测展示数量",
+                                "hint": "最多展示的评测数（0–20），设为 0 关闭",
+                                "type": "int",
+                                "slider": {
+                                    "min": 0,
+                                    "max": 20,
+                                    "step": 1
+                                },
+                                "default": 9,
+                                "condition": {
+                                    "comment.comment_render_enable": true
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
+    },
+    "config_version": {
+        "description": "配置结构版本",
+        "type": "int",
+        "default": 0,
+        "invisible": true
+    },
+    "whitelist": {
+        "description": "旧版配置，已移到“会话与名单”",
+        "type": "list",
+        "default": [],
+        "invisible": true
+    },
+    "blacklist": {
+        "description": "旧版配置，已移到“会话与名单”",
+        "type": "list",
+        "default": [],
+        "invisible": true
+    },
+    "debounce_interval": {
+        "description": "旧版配置，已移到“会话与名单”",
+        "type": "int",
+        "default": 300,
+        "invisible": true
+    },
+    "qq_official_mode": {
+        "description": "旧版配置，已移到“机器人模式”",
+        "type": "bool",
+        "default": false,
+        "invisible": true
+    },
+    "qq_official_lowest_quality": {
+        "description": "旧版配置，已移到“机器人模式”",
+        "type": "bool",
+        "default": true,
+        "invisible": true
+    },
+    "qq_official_video_max_mb": {
+        "description": "旧版配置，已移到“机器人模式”",
+        "type": "int",
+        "default": 30,
+        "invisible": true
+    },
+    "llm_tool_mode": {
+        "description": "旧版配置，已移到“机器人模式”",
+        "type": "bool",
+        "default": false,
+        "invisible": true
+    },
+    "image_merge_threshold": {
+        "description": "旧版配置，已移到“机器人模式”",
+        "type": "int",
+        "default": 4,
+        "invisible": true
+    },
+    "forward_threshold": {
+        "description": "旧版配置，已移到“发送方式”",
+        "type": "int",
+        "default": 2,
+        "invisible": true
+    },
+    "single_heavy_render_card": {
+        "description": "旧版配置，已移到“发送方式”",
+        "type": "bool",
+        "default": false,
+        "invisible": true
+    },
+    "audio_to_file": {
+        "description": "旧版配置，已移到“发送方式”",
+        "type": "bool",
+        "default": true,
+        "invisible": true
+    },
+    "show_download_fail_tip": {
+        "description": "旧版配置，已移到“发送方式”",
+        "type": "bool",
+        "default": true,
+        "invisible": true
+    },
+    "proxy": {
+        "description": "旧版配置，已移到“下载与代理”",
+        "type": "string",
+        "default": "",
+        "invisible": true
+    },
+    "source_max_size": {
+        "description": "旧版配置，已移到“下载与代理”",
+        "type": "int",
+        "default": 90,
+        "invisible": true
+    },
+    "source_max_minute": {
+        "description": "旧版配置，已移到“下载与代理”",
+        "type": "int",
+        "default": 15,
+        "invisible": true
+    },
+    "download_retry_times": {
+        "description": "旧版配置，已移到“下载与代理”",
+        "type": "int",
+        "default": 2,
+        "invisible": true
+    },
+    "download_timeout": {
+        "description": "旧版配置，已移到“下载与代理”",
+        "type": "int",
+        "default": 280,
+        "invisible": true
+    },
+    "common_timeout": {
+        "description": "旧版配置，已移到“下载与代理”",
+        "type": "int",
+        "default": 15,
+        "invisible": true
+    },
+    "render_engine": {
+        "description": "旧版配置，已移到“渲染与缓存”",
+        "type": "string",
+        "default": "auto",
+        "invisible": true
+    },
+    "clean_cron": {
+        "description": "旧版配置，已移到“渲染与缓存”",
+        "type": "string",
+        "default": "30 2 * * *",
+        "invisible": true
     }
 }

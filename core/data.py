@@ -5,6 +5,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, TypedDict
 
+from .exception import DownloadLimitException
+
 
 def repr_path_task(path_task: Path | Task[Path]) -> str:
     if isinstance(path_task, Path):
@@ -22,6 +24,15 @@ class MediaContent:
             return self.path_task
         self.path_task = await self.path_task
         return self.path_task
+
+    @property
+    def failed(self) -> bool:
+        """下载已失败且重试可能成功；超过大小、时长限制的不算"""
+        task = self.path_task
+        if isinstance(task, Path) or not task.done() or task.cancelled():
+            return False
+        exc = task.exception()
+        return exc is not None and not isinstance(exc, DownloadLimitException)
 
     def __repr__(self) -> str:
         prefix = self.__class__.__name__
@@ -200,6 +211,8 @@ class ParseResult:
     """媒体内容"""
     send_groups: list[SendGroup] = field(default_factory=list)
     """可选的发送分组；为空时沿用默认发送流程"""
+    extra_groups: list[SendGroup] = field(default_factory=list)
+    """正文之后追加发送的分组 (评论区、长文文件等)；发送失败不影响正文的兜底文字"""
     extra: dict[str, Any] = field(default_factory=dict)
     """额外信息"""
     repost: "ParseResult | None" = None
@@ -299,6 +312,11 @@ class ParseResult:
 
     def __post_init__(self):
         object.__setattr__(self, "_resource_id", None)
+
+    def has_failed_media(self) -> bool:
+        """作品自身 (含转发内容) 是否有下载失败的媒体"""
+        contents = [*self.contents, *(self.repost.contents if self.repost else ())]
+        return any(content.failed for content in contents)
 
     def get_resource_id(self) -> str:
         """

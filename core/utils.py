@@ -182,6 +182,17 @@ async def encode_video_to_h264(video_path: Path) -> Path:
     return output_path
 
 
+def fmt_count(value: int) -> str:
+    """计数缩写: 1234 / 1.2万 / 1.1亿"""
+    if value >= 100_000_000:
+        text = f"{value / 100_000_000:.1f}亿"
+    elif value >= 10_000:
+        text = f"{value / 10_000:.1f}万"
+    else:
+        return str(value)
+    return text.replace(".0", "")
+
+
 def fmt_size(file_path: Path) -> str:
     """格式化文件大小
 
@@ -195,6 +206,7 @@ def fmt_size(file_path: Path) -> str:
 # (域名后缀 -> 参数名), 这些 CDN 上资源只由路径决定
 _VOLATILE_QUERY = {
     "douyinpic.com": frozenset({"l", "x-expires", "x-signature"}),
+    "sinaimg.cn": frozenset({"KID", "Expires", "ssig"}),
 }
 
 

@@ -23,7 +23,7 @@ def modules(monkeypatch):
     for name in (
         "core.parsers.douyin.comments",
         "core.parsers.douyin.gallery",
-        "core.parsers.douyin.gallery_video",
+        "core.gallery_video",
     ):
         monkeypatch.delitem(sys.modules, name, raising=False)
     return SimpleNamespace(
@@ -156,7 +156,8 @@ def test_dynamic_gallery_keeps_order_with_or_without_comments(
             modules.comments.DouyinCommentService
         )
         service.enabled, service.limit, service.merge = enabled, limit, merge
-        service._build_image = AsyncMock(return_value=Path("comments.jpg"))
+        service.platform = SimpleNamespace(name="douyin")
+        service._build = AsyncMock(return_value=Path("comments.jpg"))
         contents = [
             modules.data.DynamicContent(Path("live.mp4")),
             modules.data.ImageContent(Path("static.jpg")),
@@ -174,7 +175,7 @@ def test_dynamic_gallery_keeps_order_with_or_without_comments(
                 )
             )
         else:
-            service._build_image.assert_not_called()
+            service._build.assert_not_called()
 
     asyncio.run(run())
 
@@ -255,7 +256,7 @@ def test_complete_gallery_does_not_launch_browser(modules):
 def test_gallery_switch_combinations(modules, monkeypatch, live, merge):
     async def run():
         gallery = importlib.import_module("core.parsers.douyin.gallery")
-        video = importlib.import_module("core.parsers.douyin.gallery_video")
+        video = importlib.import_module("core.gallery_video")
         images = msgspec.convert(
             gallery_payload()["images"], type=list[modules.video.Image]
         )
@@ -315,7 +316,7 @@ def test_gallery_merge_threshold(
 ):
     async def run():
         gallery = importlib.import_module("core.parsers.douyin.gallery")
-        video = importlib.import_module("core.parsers.douyin.gallery_video")
+        video = importlib.import_module("core.gallery_video")
         music_module = importlib.import_module("core.parsers.douyin.music")
         source = gallery_payload()["images"]
         images = msgspec.convert(
@@ -372,7 +373,7 @@ def test_gallery_merge_threshold(
 
 def test_merge_failure_does_not_return_individual_media(modules, monkeypatch):
     async def run():
-        video = importlib.import_module("core.parsers.douyin.gallery_video")
+        video = importlib.import_module("core.gallery_video")
         exception = importlib.import_module("core.exception")
         monkeypatch.setattr(
             video,
@@ -401,7 +402,7 @@ def test_merge_failure_does_not_return_individual_media(modules, monkeypatch):
 @pytest.mark.parametrize("failure", [False, True])
 def test_gallery_bgm_download_and_optional_fallback(modules, monkeypatch, failure):
     async def run():
-        video = importlib.import_module("core.parsers.douyin.gallery_video")
+        video = importlib.import_module("core.gallery_video")
         music_module = importlib.import_module("core.parsers.douyin.music")
         exception = importlib.import_module("core.exception")
         combine = AsyncMock(return_value=modules.data.VideoContent(Path("merged.mp4")))
@@ -445,8 +446,7 @@ def test_ffmpeg_merge_retains_order_and_loops_bgm(modules, tmp_path):
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
         pytest.skip("FFmpeg integration requires ffmpeg and ffprobe")
     pil = pytest.importorskip("PIL.Image")
-    video = importlib.import_module("core.parsers.douyin.gallery_video")
-    music = importlib.import_module("core.parsers.douyin.music")
+    video = importlib.import_module("core.gallery_video")
 
     async def run():
         red, blue = tmp_path / "red.png", tmp_path / "blue.png"
@@ -480,7 +480,7 @@ def test_ffmpeg_merge_retains_order_and_loops_bgm(modules, tmp_path):
             contents,
             5,
             music_path=bgm,
-            music_info=music.MusicClip(begin_time=200, end_time=800, volume=50),
+            music_info=video.MusicClip(begin_time=200, end_time=800, volume=50),
         )
         path = await result.get_path()
         probe = json.loads(

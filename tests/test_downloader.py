@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import importlib
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -102,6 +103,76 @@ def test_backup_url_used_after_primary_fails(download_module, tmp_path):
     assert not list(tmp_path.glob("*.part"))
 
 
+@pytest.mark.parametrize(
+    ("second", "expected"),
+    [
+        ("resume", ["bytes=0-", "bytes=1000-"]),  # 服务器支持续传
+        ("ignore", ["bytes=0-", "bytes=1000-"]),  # 不认 Range, 从头返回整个文件
+        ("other", ["bytes=0-", "bytes=1000-", "bytes=0-"]),  # 镜像上的文件不一样
+        ("503", ["bytes=0-", "bytes=1000-", "bytes=1000-"]),  # 临时故障不丢进度
+    ],
+)
+def test_interrupted_download_resumes(
+    download_module, tmp_path, monkeypatch, second, expected
+):
+    module, _, _ = download_module
+    monkeypatch.setattr(module, "sleep", AsyncMock())  # 重试不必真的等
+    payload = bytes(i % 251 for i in range(3000))
+    ranges: list[str] = []
+
+    async def handler(request: web.Request):
+        ranges.append(request.headers["Range"])
+        start = int(ranges[-1][6:-1])
+        total = len(payload)
+        if len(ranges) == 2:
+            if second == "503":
+                return web.Response(status=503)
+            if second == "ignore":
+                return web.Response(body=payload)
+            if second == "other":
+                total = 9999
+        response = web.StreamResponse(
+            status=206,
+            headers={
+                "Content-Range": f"bytes {start}-{total - 1}/{total}",
+                "Content-Length": str(total - start),
+            },
+        )
+        await response.prepare(request)
+        await response.write(payload[start : 1000 if len(ranges) == 1 else None])
+        if len(ranges) == 1 or total != len(payload):
+            await asyncio.sleep(0.05)
+            request.transport.close()
+        return response
+
+    async def main():
+        app = web.Application()
+        app.router.add_get("/v.mp4", handler)
+        server = TestServer(app)
+        await server.start_server()
+        cfg = SimpleNamespace(
+            max_size=1024 * 1024,
+            download_timeout=10,
+            download_retry_times=2,
+            cache_dir=tmp_path,
+        )
+        downloader = module.Downloader(cfg)
+        try:
+            return await downloader.streamd(
+                str(server.make_url("/v.mp4")),
+                file_name="v.mp4",
+                headers={"Range": "bytes=0-"},
+            )
+        finally:
+            await downloader.close()
+            await server.close()
+
+    path = asyncio.run(main())
+    assert path.read_bytes() == payload
+    assert ranges == expected
+    assert not list(tmp_path.glob("*.part"))
+
+
 def test_merge_uses_backup_urls_for_video_and_audio(
     download_module, tmp_path, monkeypatch
 ):
@@ -127,6 +198,7 @@ def test_merge_uses_backup_urls_for_video_and_audio(
     assert path.read_bytes() == b"merged"
     assert len(merged) == 1
     assert hits["ok"] == 2
+
 
 def test_cancelled_download_removes_partial_and_can_retry(download_module, tmp_path):
     async def scenario(downloader, base):
@@ -217,3 +289,10 @@ def test_full_range_header_passes_edgeone_567(download_module, tmp_path):
     path, hits = run(download_module, tmp_path, with_range)
     assert path.read_bytes() == b"x" * 2048
     assert hits == {"edgeone": 1}
+
+
+def test_signed_url_keeps_original_encoding(download_module):
+    module, _, _ = download_module
+    signed = "https://p3.douyinpic.com/a.webp?x-signature=ab%2Fcd%3D"
+    assert str(module._request_url(signed)) == signed
+    assert module._request_url("https://a.com/图 1.jpg") == "https://a.com/图 1.jpg"

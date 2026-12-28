@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import ClassVar
 
+from ...comment_card import CommentCardService
 from ...config import PluginConfig
 from ...data import Platform
 from ...download import Downloader
@@ -67,6 +68,7 @@ class ZhihuParser(
     def __init__(self, config: PluginConfig, downloader: Downloader):
         super().__init__(config, downloader)
         self.mycfg = config.parser.zhihu
+        self.comment_service = CommentCardService(self)
         self.headers.update(
             {
                 "accept": (

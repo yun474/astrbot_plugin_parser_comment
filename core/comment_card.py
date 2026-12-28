@@ -1,0 +1,370 @@
+"""各平台共用的评论区卡片: 顶部放作品缩略图和标题, 下面是热门评论
+
+平台只需要提供取评论的函数, 返回 (评论列表, 评论总数)。评论用 make_comment() 构造。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import re
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from time import monotonic
+
+from astrbot.api import logger
+from PIL import Image
+
+from .comment_utils import CommentImageCache, download_comment_assets
+from .data import GraphicsContent, ImageContent, SendGroup, VideoContent
+from .exception import DownloadLimitException
+from .html_render import image_data_uri
+from .translate import translate
+from .utils import stable_url
+
+Comments = tuple[list[dict], int]
+
+MAX_TEXT = 500
+MAX_LINES = 12
+MAX_REPLIES = 3
+MAX_PICTURES = 9
+
+
+@dataclass(frozen=True, slots=True)
+class CardStyle:
+    """卡片里随平台变化的部分"""
+
+    brand: str
+    """主题色"""
+    brand_soft: str
+    """浅色底, 用在「作者」标签上"""
+    author_tag: str = "作者"
+    """发帖人在评论区的称呼"""
+    heart: bool = False
+    """点赞图标用爱心还是大拇指"""
+    footer: str = ""
+    """页脚品牌字样, 留空用平台显示名"""
+
+
+STYLES = {
+    "douyin": CardStyle("#FE2C55", "#FFF0F3", heart=True),
+    "weibo": CardStyle("#FF8200", "#FFF4E5", "博主"),
+    "kuaishou": CardStyle("#FF4906", "#FFF0EA", heart=True),
+    "xiaoheihe": CardStyle("#14191E", "#EEF0F2", "楼主"),
+    "zhihu": CardStyle("#056DE8", "#EAF3FF"),
+    "acfun": CardStyle("#FD4C5D", "#FFEFF1", "UP", footer="AcFun"),
+    "nga": CardStyle("#A0672B", "#FAF1E3", "楼主"),
+    "twitter": CardStyle("#1D9BF0", "#E8F5FD", heart=True, footer="X"),
+    "miyoushe": CardStyle("#3A7BD5", "#EAF2FC", "楼主"),
+    "taptap": CardStyle("#00B8A9", "#E5F8F6", "楼主"),
+    "steam": CardStyle("#1B2838", "#E8EDF2"),
+    "pixiv": CardStyle("#0096FA", "#E5F4FF", heart=True),
+    "lofter": CardStyle("#2E8B7A", "#E8F4F1", heart=True, footer="LOFTER"),
+}
+
+
+def make_comment(
+    cid,
+    name: str,
+    message: str,
+    *,
+    avatar: str = "",
+    pictures: list[str] | None = None,
+    likes=0,
+    time=0,
+    location: str = "",
+    author: bool = False,
+    liked: bool = False,
+    pinned: bool = False,
+    reply_count=0,
+    replies: list[dict] | None = None,
+    emotes: dict[str, str] | None = None,
+) -> dict | None:
+    """构造一条评论, 没有文字也没有图片时返回 None
+
+    Args:
+        emotes: 正文里的表情代码到图片链接的映射, 如 {"[doge]": "https://..."}
+        time: 秒级时间戳
+    """
+    # 空行压成换行, 刷屏的竖排文字只留前几行, 避免把卡片撑得很长
+    lines = [line for line in str(message or "").splitlines() if line.strip()]
+    message = "\n".join(lines[:MAX_LINES]).strip()
+    pictures = [url for url in pictures or [] if url][:MAX_PICTURES]
+    if not message and not pictures:
+        return None
+    if len(lines) > MAX_LINES:
+        message += "…"
+    if len(message) > MAX_TEXT:
+        message = message[:MAX_TEXT] + "…"
+    return {
+        "id": str(cid),
+        "name": str(name or "匿名用户"),
+        "message": message,
+        "avatar_url": avatar or "",
+        "picture_urls": pictures,
+        "emotes": {k: v for k, v in (emotes or {}).items() if v and k in message},
+        "likes": int(likes or 0),
+        "time": int(time or 0),
+        "location": str(location or ""),
+        "author": bool(author),
+        "liked": bool(liked),
+        "pinned": bool(pinned),
+        "reply_count": int(reply_count or 0),
+        "replies": (replies or [])[:MAX_REPLIES],
+    }
+
+
+def pick_cover(contents) -> Path | asyncio.Task | None:
+    """从作品媒体里挑一张当缩略图"""
+    for cont in contents:
+        if isinstance(cont, VideoContent) and cont.cover is not None:
+            return cont.cover
+        if isinstance(cont, (ImageContent, GraphicsContent)):
+            return cont.path_task
+    return None
+
+
+class CommentCardService:
+    """取评论、下载配图、渲染成图, 全程在后台任务里完成, 失败只跳过评论区"""
+
+    TEMPLATE = "comments.html"
+    CARD_VERSION = 3
+    """改动卡片版式时递增, 让旧缓存失效"""
+    FETCH_TIMEOUT = 20
+
+    def __init__(self, parser):
+        self.parser = parser
+        self.platform = type(parser).platform
+        self.style = STYLES[self.platform.name]
+        cfg = parser.mycfg
+        self.enabled = cfg.comment_render_enable is not False
+        self.limit = max(
+            0, min(20, 9 if cfg.comment_limit is None else int(cfg.comment_limit))
+        )
+        self.show_replies = cfg.comment_show_replies is not False
+        self.image_cache = CommentImageCache()
+
+    @property
+    def label(self) -> str:
+        return f"{self.platform.display_name}评论"
+
+    @property
+    def asset_headers(self) -> dict[str, str]:
+        """下载头像配图用的请求头, 只带 Referer 不带登录信息"""
+        headers = self.parser.headers
+        referer = headers.get("referer") or headers.get("Referer")
+        return {"Referer": referer} if referer else {}
+
+    def attach(self, result, cid, fetch: Callable[[], Awaitable[Comments]]):
+        """给解析结果附上评论区图片, 返回同一个 result
+
+        Args:
+            cid: 作品 ID, 用于缓存
+            fetch: 取评论的异步函数
+        """
+        if not self.enabled or not self.limit:
+            return result
+        contents = [
+            *result.contents,
+            *(result.repost.contents if result.repost else ()),
+        ]
+        task = self.start(
+            str(cid),
+            title=(result.title or result.text or "").strip()
+            or f"{self.platform.display_name}作品",
+            author=result.author.name if result.author else "",
+            cover=pick_cover(contents),
+            fetch=fetch,
+        )
+        result.extra_groups.append(
+            SendGroup([ImageContent(task)], force_merge=True, render_card=False)
+        )
+        return result
+
+    def start(self, cid: str, **kwargs) -> asyncio.Task[Path]:
+        task = asyncio.create_task(
+            self._build(cid, **kwargs), name=f"{self.platform.name}_comments_{cid}"
+        )
+        # 发送前就被取消时没人取异常, 避免 asyncio 刷屏
+        task.add_done_callback(lambda t: t.cancelled() or t.exception())
+        return task
+
+    async def _build(self, cid: str, *, title, author, cover, fetch) -> Path:
+        try:
+            return await self.image_cache.get(
+                (cid, title, author, self.limit, self.show_replies),
+                lambda: self._render(
+                    cid, title=title, author=author, cover=cover, fetch=fetch
+                ),
+            )
+        except DownloadLimitException:
+            raise
+        except Exception as e:
+            logger.warning(
+                f"[{self.label}] 跳过评论区 ({type(e).__name__}): {str(e)[:200]}"
+            )
+            raise DownloadLimitException(f"{self.label}区暂不可用") from e
+
+    async def _render(self, cid: str, *, title, author, cover, fetch) -> Path:
+        started = monotonic()
+        stage = "获取评论"
+        try:
+            comments, total = await fetch()
+            comments = self._trim([c for c in comments if c])
+            if not comments:
+                raise DownloadLimitException(f"{self.label}区为空或不可见")
+            stage = "翻译"
+            await self._translate(comments)
+            seed = json.dumps(
+                [
+                    self.CARD_VERSION,
+                    title,
+                    author,
+                    bool(cover),
+                    total,
+                    [self._seed_comment(c) for c in comments],
+                ],
+                ensure_ascii=False,
+                sort_keys=True,
+            )
+            digest = hashlib.sha256(seed.encode()).hexdigest()[:16]
+            safe_id = re.sub(r"\W", "_", cid)
+            path = (
+                self.parser.cfg.cache_dir
+                / f"{self.platform.name}_comments_{safe_id}_{digest}.jpg"
+            )
+            if self.image_cache.is_cached(path):
+                return path
+            stage = "下载配图"
+            cover_uri = (
+                await asyncio.gather(
+                    self._load_cover(cover), self._attach_assets(comments)
+                )
+            )[0]
+            stage = "截图"
+            return await self.parser.html_renderer.render(
+                self.TEMPLATE,
+                self.build_context(title, author, cover_uri, comments, total),
+                path,
+            )
+        finally:
+            logger.debug(
+                f"[{self.label}] {cid} 结束于{stage}，耗时 {monotonic() - started:.2f}s"
+            )
+
+    @staticmethod
+    async def _translate(comments: list[dict]) -> None:
+        every = [c for root in comments for c in (root, *root["replies"])]
+        translations = await translate([c["message"] for c in every])
+        for comment, translation in zip(every, translations):
+            comment["translation"] = translation
+
+    def _trim(self, comments: list[dict]) -> list[dict]:
+        comments = comments[: self.limit]
+        if not self.show_replies:
+            for comment in comments:
+                comment["replies"] = []
+        return comments
+
+    def build_context(self, title, author, cover, comments, total) -> dict:
+        return {
+            "width": 720,
+            "style": self.style,
+            "platform": self.platform.display_name,
+            "footer": self.style.footer or self.platform.display_name,
+            "title": title,
+            "author": author,
+            "cover": cover and cover[0],
+            "cover_tall": bool(cover and cover[1]),
+            "total": total,
+            "comments": comments,
+            "show_replies": self.show_replies,
+        }
+
+    @classmethod
+    def _seed_comment(cls, comment: dict) -> dict:
+        """图片链接每次都带新的签名参数, 去掉后再参与摘要, 否则缓存永远不命中"""
+        return {
+            **comment,
+            "avatar_url": stable_url(comment["avatar_url"]),
+            "picture_urls": [stable_url(u) for u in comment["picture_urls"]],
+            "emotes": sorted(comment["emotes"]),
+            "replies": [cls._seed_comment(r) for r in comment["replies"]],
+        }
+
+    async def _load_cover(self, cover) -> tuple[str, bool] | None:
+        """返回 (缩略图, 是否竖图), 没有封面或下载失败时返回 None"""
+        if not cover:
+            return None
+        try:
+            if isinstance(cover, str):
+                cover = self._download(cover)
+            if not isinstance(cover, Path):
+                # 封面同时是正文图片的下载任务, 这里超时不能把它一起取消
+                cover = await asyncio.wait_for(asyncio.shield(cover), 10)
+            return await asyncio.to_thread(self._thumbnail, cover)
+        except Exception:  # noqa: BLE001 - 没有缩略图不影响评论
+            return None
+
+    @staticmethod
+    def _thumbnail(path: Path) -> tuple[str, bool] | None:
+        with Image.open(path) as img:
+            tall = img.height > img.width
+        uri = image_data_uri(path)
+        return (uri, tall) if uri else None
+
+    def _download(self, url: str):
+        return self.parser.downloader.download_img(
+            url, headers=self.asset_headers, proxy=self.parser.proxy
+        )
+
+    async def _attach_assets(self, comments: list[dict]) -> None:
+        async def download(url):
+            path = await self._download(url)
+            return await asyncio.to_thread(image_data_uri, path)
+
+        every = [c for root in comments for c in (root, *root["replies"])]
+        assets = await download_comment_assets(
+            [
+                url
+                for c in every
+                for url in (
+                    c["avatar_url"],
+                    *c["picture_urls"],
+                    *c["emotes"].values(),
+                )
+            ],
+            download,
+        )
+        for comment in every:
+            comment["avatar"] = assets.get(comment["avatar_url"])
+            comment["pictures"] = [
+                uri for url in comment["picture_urls"] if (uri := assets.get(url))
+            ]
+            comment["segments"] = self._split_emotes(
+                comment["message"],
+                {k: assets.get(url) for k, url in comment["emotes"].items()},
+            )
+            comment["date"] = (
+                datetime.fromtimestamp(
+                    comment["time"], self.parser.cfg.timezone
+                ).strftime("%Y-%m-%d")
+                if comment["time"]
+                else ""
+            )
+
+    @staticmethod
+    def _split_emotes(message: str, emotes: dict[str, str | None]) -> list[dict]:
+        """把正文拆成文字和表情图片; 没下载到的表情保留原来的代码"""
+        ready = {k: uri for k, uri in emotes.items() if uri}
+        if not ready:
+            return [{"text": message}]
+        pattern = "|".join(re.escape(k) for k in sorted(ready, key=len, reverse=True))
+        return [
+            {"image": ready[part]} if part in ready else {"text": part}
+            for part in re.split(f"({pattern})", message)
+            if part
+        ]

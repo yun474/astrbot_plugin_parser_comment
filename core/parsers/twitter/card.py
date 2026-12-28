@@ -14,6 +14,7 @@ from markupsafe import Markup, escape
 from ...data import ImageContent
 from ...exception import DownloadLimitException
 from ...html_render import image_data_uri
+from ...translate import translate
 from ..bilibili.common import fmt_count, fmt_duration, settle_path
 from .model import Tweet
 
@@ -43,6 +44,9 @@ class TweetCardRenderer:
         quote = tweet.quote
         medias = [*tweet.medias, *(quote.medias if quote else [])]
         try:
+            translations = asyncio.create_task(
+                translate([tweet.clean_text, quote.clean_text if quote else None])
+            )
             paths = await asyncio.gather(
                 settle_path(avatar),
                 settle_path(self._download(quote.author.avatar_url) if quote else None),
@@ -55,10 +59,17 @@ class TweetCardRenderer:
                 lambda: [image_data_uri(p) for p in paths]
             )
             srcs = dict(zip((m.url for m in medias), media_uris))
+            translated, quote_translated = await translations
             context = {
                 "width": self.WIDTH,
-                "tweet": self._tweet_context(tweet, avatar_uri, srcs),
-                "quote": self._tweet_context(quote, quote_avatar_uri, srcs)
+                "tweet": {
+                    **self._tweet_context(tweet, avatar_uri, srcs),
+                    "translation": translated,
+                },
+                "quote": {
+                    **self._tweet_context(quote, quote_avatar_uri, srcs),
+                    "translation": quote_translated,
+                }
                 if quote
                 else None,
             }

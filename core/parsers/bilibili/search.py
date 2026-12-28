@@ -6,6 +6,7 @@ import asyncio
 
 from astrbot.api import logger
 
+from ...exception import ParseException
 from .common import pick_video_by_title
 from .web import BiliWebClient
 
@@ -55,6 +56,26 @@ class BiliSearch:
         if answered:
             return pick_video_by_title(title, candidates)
         raise RuntimeError("搜索接口被风控, 请稍后再试或配置 B站 Cookie")
+
+    async def videos(self, keyword: str, page: int = 1) -> list[dict]:
+        """关键词搜视频, 按综合排序返回一页"""
+        headers, _ = await self.web.headers()
+        params = {
+            "search_type": "video",
+            "keyword": keyword,
+            "page": page,
+            "page_size": 20,
+        }
+        async with self.web.session() as session:
+            await self.web.warm_up(session, headers, self.WARM_UP_URL)
+            for attempt in range(self.ATTEMPTS):
+                if attempt:
+                    await asyncio.sleep(1.5)
+                for url, wbi in self.ENDPOINTS:
+                    results = await self._search(session, url, params, headers, wbi)
+                    if results is not None:
+                        return results
+        raise ParseException("B站搜索接口被风控，请稍后再试或登录 B站账号")
 
     async def _search(
         self, session, url: str, params: dict, headers: dict[str, str], wbi: bool

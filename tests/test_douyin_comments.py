@@ -14,7 +14,11 @@ from stubs import install_stubs
 @pytest.fixture
 def module(monkeypatch):
     install_stubs(monkeypatch)
-    for name in ("core.html_render", "core.parsers.douyin.comments"):
+    for name in (
+        "core.html_render",
+        "core.comment_card",
+        "core.parsers.douyin.comments",
+    ):
         monkeypatch.delitem(sys.modules, name, raising=False)
     return importlib.import_module("core.parsers.douyin.comments")
 
@@ -27,14 +31,24 @@ def service(module, tmp_path, **settings):
         "comment_merge_with_video": False,
     }
     cfg.update(settings)
-    parser = SimpleNamespace(
-        mycfg=SimpleNamespace(**cfg),
-        cfg=SimpleNamespace(cache_dir=tmp_path, timezone=timezone.utc),
-        proxy=None,
-        cookiejar=SimpleNamespace(cookies=[]),
-        downloader=SimpleNamespace(download_img=AsyncMock(side_effect=OSError)),
-    )
+    parser = type("Parser", (), {})()
+    type(parser).platform = SimpleNamespace(name="douyin", display_name="抖音")
+    parser.mycfg = SimpleNamespace(**cfg)
+    parser.cfg = SimpleNamespace(cache_dir=tmp_path, timezone=timezone.utc)
+    parser.proxy = None
+    parser.cookiejar = SimpleNamespace(cookies=[])
+    parser.downloader = SimpleNamespace(download_img=AsyncMock(side_effect=OSError))
     return module.DouyinCommentService(parser)
+
+
+def build(svc, title="作品", author="作者", cover=None):
+    return svc._build(
+        "123",
+        title=title,
+        author=author,
+        cover=cover,
+        fetch=lambda: svc._fetch_comments("123"),
+    )
 
 
 def renderer_with(browser):
@@ -82,7 +96,7 @@ def test_reject_blocked_payload_not_empty_comments(module, tmp_path):
 def test_background_send_groups(module, tmp_path, merge):
     async def run():
         svc = service(module, tmp_path, comment_merge_with_video=merge)
-        svc._build_image = AsyncMock(return_value=tmp_path / "comments.jpg")
+        svc._build = AsyncMock(return_value=tmp_path / "comments.jpg")
         media = object()
         groups = svc.build_send_groups([media], "123", "title", "author")
         assert len(groups) == (1 if merge else 2)
@@ -93,7 +107,7 @@ def test_background_send_groups(module, tmp_path, merge):
         else:
             assert groups[1].render_card is False
         await asyncio.sleep(0)
-        svc._build_image.assert_awaited_once()
+        svc._build.assert_awaited_once()
 
     asyncio.run(run())
 
@@ -117,15 +131,13 @@ def test_render_escapes_comment_and_failed_assets(module, tmp_path):
         await svc._attach_assets([c])
         from core.html_render import TEMPLATES
 
-        html = TEMPLATES.get_template("douyin_comments.html").render(
-            width=720,
-            title="作品",
-            author="作者",
-            total=1,
-            comments=[c],
-            show_replies=True,
+        html = TEMPLATES.get_template("comments.html").render(
+            svc.build_context("作品标题", "作者", ("data:cover", True), [c], 12345)
         )
-        assert "抖音 · 评论区" in html
+        # 缩略图和标题在最上面, 评论在后面
+        order = [html.index(s) for s in ('src="data:cover"', "作品标题", "评论</span>")]
+        assert order == sorted(order)
+        assert "作者 · 抖音评论区" in html and "1.2万" in html
         assert "&lt;script&gt;" in html and "<script>" not in html
         assert "&#123;&#123;danger&#125;&#125;" in html
         assert "LV0" not in html and "bilibili" not in html
@@ -137,8 +149,10 @@ def test_fetch_failure_becomes_optional_content_failure(module, tmp_path):
     async def run():
         svc = service(module, tmp_path)
         svc._fetch_comments = AsyncMock(side_effect=TimeoutError)
-        with pytest.raises(module.DownloadLimitException):
-            await svc._build_image("123", "作品", "作者")
+        from core.exception import DownloadLimitException
+
+        with pytest.raises(DownloadLimitException):
+            await build(svc)
 
     asyncio.run(run())
 
@@ -157,11 +171,11 @@ def test_repeat_requests_reuse_image_without_browser(module, tmp_path):
         renderer = AsyncMock(side_effect=render)
         svc.parser.html_renderer = SimpleNamespace(render=renderer)
         first, second = await asyncio.gather(
-            svc._build_image("123", "作品", "作者"),
-            svc._build_image("123", "作品", "作者"),
+            build(svc),
+            build(svc),
         )
         assert first == second
-        assert await svc._build_image("123", "作品", "作者") == first
+        assert await build(svc) == first
         svc._fetch_comments.assert_awaited_once()
         renderer.assert_awaited_once()
         await svc.image_cache.close()
@@ -261,6 +275,7 @@ def test_parser_attaches_comment_group(module, tmp_path, kind):
             desc="作品",
             images=[],
             video=None,
+            cover_url="https://example.com/cover.jpg",
             avatar_url=None,
             create_time=1,
         )
@@ -269,12 +284,15 @@ def test_parser_attaches_comment_group(module, tmp_path, kind):
         parser.ios_headers = {}
         parser.result = lambda **kwargs: kwargs
         svc = service(module, tmp_path)
-        svc._build_image = AsyncMock(return_value=tmp_path / "comments.jpg")
+        svc._build = AsyncMock(return_value=tmp_path / "comments.jpg")
         parser.comment_service = svc
         result = await parser.parse_video(kind, "123")
         assert len(result["send_groups"]) == 2
         assert result["title"] == "作品"
         await asyncio.sleep(0)
-        svc._build_image.assert_awaited_once_with("123", "作品", "作者", kind=kind)
+        call = svc._build.await_args
+        assert call.args == ("123",)
+        assert call.kwargs["title"] == "作品" and call.kwargs["author"] == "作者"
+        assert call.kwargs["cover"] == "https://example.com/cover.jpg"
 
     asyncio.run(run())

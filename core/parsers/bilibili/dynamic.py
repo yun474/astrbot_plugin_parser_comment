@@ -2,6 +2,8 @@ from typing import Any
 
 from msgspec import Struct, convert
 
+from ...live_photo import GalleryItem
+
 
 class AuthorInfo(Struct):
     """作者信息"""
@@ -36,11 +38,12 @@ class OpusImage(Struct):
     """图文动态图片信息"""
 
     url: str
-    # width: int
-    # height: int
     # size: float
     # aigc: dict[str, Any] | None = None
-    # live_url: str | None = None
+    live_url: str | None = None
+    """实况片段"""
+    width: int = 0
+    height: int = 0
 
 
 class OpusSummary(Struct):
@@ -91,6 +94,16 @@ class DynamicMajor(Struct):
         elif self.type == "MAJOR_TYPE_ARCHIVE" and self.archive and self.archive.cover:
             return [self.archive.cover]
         return []
+
+    @property
+    def gallery(self) -> list[GalleryItem]:
+        """图片及其实况片段"""
+        if self.type == "MAJOR_TYPE_OPUS" and self.opus:
+            return [
+                GalleryItem(pic.url, pic.live_url or None, pic.width, pic.height)
+                for pic in self.opus.pics
+            ]
+        return [GalleryItem(url) for url in self.image_urls]
 
     @property
     def cover_url(self) -> str | None:
@@ -179,6 +192,14 @@ class DynamicInfo(Struct):
         if major_info:
             major = convert(major_info, DynamicMajor)
             return major.image_urls
+        return []
+
+    @property
+    def gallery(self) -> list[GalleryItem]:
+        """图片及其实况片段"""
+        major_info = self.modules.major_info
+        if major_info:
+            return convert(major_info, DynamicMajor).gallery
         return []
 
     @property

@@ -64,9 +64,10 @@ class BiliCommentRenderer:
         up_name: str,
         total: int,
         cover_path: Path | None,
+        kind: str = "视频",
     ) -> Path:
         context = await asyncio.to_thread(
-            self._context, comments, title, up_name, total, cover_path
+            self._context, comments, title, up_name, total, cover_path, kind
         )
         return await self.html.render(self.TEMPLATE, context, out_path)
 
@@ -77,12 +78,14 @@ class BiliCommentRenderer:
         up_name: str,
         total: int,
         cover_path: Path | None,
+        kind: str = "视频",
     ) -> dict:
         return {
             "width": self.WIDTH,
             "cover": image_data_uri(cover_path),
             "title": title,
             "up_name": up_name,
+            "kind": kind,
             "total": fmt_count(total) if total else "",
             "comments": [self._comment_context(c) for c in comments],
             "note": f"仅展示 {len(comments)} 条热评 · 楼中楼为部分回复",

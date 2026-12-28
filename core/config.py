@@ -5,13 +5,27 @@ import zoneinfo
 from collections.abc import Mapping, MutableMapping
 from pathlib import Path
 from types import MappingProxyType, UnionType
-from typing import Any, Union, get_args, get_origin, get_type_hints
+from typing import Any, ClassVar, Union, get_args, get_origin, get_type_hints
 
 from astrbot.api import logger
 from astrbot.core.config.astrbot_config import AstrBotConfig
 from astrbot.core.star.context import Context
 from astrbot.core.star.star_tools import StarTools
 from astrbot.core.utils.astrbot_path import get_astrbot_plugin_path
+
+
+def regroup(data: MutableMapping[str, Any], groups: dict[str, tuple[str, ...]]) -> bool:
+    """把平铺的旧字段搬进分组, 返回是否有改动"""
+    changed = False
+    for group, keys in groups.items():
+        if not isinstance(data.get(group), MutableMapping):
+            data[group] = {}
+            changed = True
+        for key in keys:
+            if key in data:
+                data[group][key] = data.pop(key)
+                changed = True
+    return changed
 
 
 class ConfigNode:
@@ -23,8 +37,10 @@ class ConfigNode:
     - 声明字段：读写，写回底层 dict
     - 未声明字段和下划线字段：仅挂载属性，不写回
     - 支持 ConfigNode 多层嵌套（lazy + cache）
+    - ``_GROUPS`` 里的字段存放在对应分组的 dict 中，读写时仍用字段名
     """
 
+    _GROUPS: ClassVar[dict[str, tuple[str, ...]]] = {}
     _SCHEMA_CACHE: dict[type, dict[str, type]] = {}
     _FIELDS_CACHE: dict[type, set[str]] = {}
 
@@ -39,6 +55,13 @@ class ConfigNode:
             {k for k in cls._schema() if not k.startswith("_")},
         )
 
+    def _holder(self, key: str) -> MutableMapping[str, Any]:
+        """字段实际所在的 dict"""
+        for group, keys in self._GROUPS.items():
+            if key in keys:
+                return self._data[group]
+        return self._data
+
     @staticmethod
     def _is_optional(tp: type) -> bool:
         if get_origin(tp) in (Union, UnionType):
@@ -51,7 +74,7 @@ class ConfigNode:
         for key, tp in self._schema().items():
             if key.startswith("_"):
                 continue
-            if key in data:
+            if key in self._holder(key):
                 continue
             if hasattr(self.__class__, key):
                 continue
@@ -61,7 +84,7 @@ class ConfigNode:
 
     def __getattr__(self, key: str) -> Any:
         if key in self._fields():
-            value = self._data.get(key)
+            value = self._holder(key).get(key)
             tp = self._schema().get(key)
 
             if isinstance(tp, type) and issubclass(tp, ConfigNode):
@@ -84,7 +107,7 @@ class ConfigNode:
 
     def __setattr__(self, key: str, value: Any) -> None:
         if key in self._fields():
-            self._data[key] = value
+            self._holder(key)[key] = value
             return
         object.__setattr__(self, key, value)
 
@@ -183,6 +206,23 @@ def qq_official_force_chunked_upload() -> bool:
 
 
 class ParserItem(ConfigNode):
+    _GROUPS: ClassVar[dict[str, tuple[str, ...]]] = {
+        "comment": (
+            "comment_render_enable",
+            "comment_limit",
+            "comment_show_replies",
+            "comment_merge_with_video",
+            "comment_filter_text",
+            "comment_filter_qr",
+            "comment_qr_check_max",
+        ),
+        "gallery": (
+            "live_photo_enable",
+            "live_photo_merge_video",
+            "gallery_merge_video",
+        ),
+    }
+
     __template_key: str
     enable: bool
     use_proxy: bool
@@ -193,6 +233,7 @@ class ParserItem(ConfigNode):
     video_codec_list: list | None
     video_quality: str | None
     live_photo_enable: bool | None
+    live_photo_merge_video: bool | None
     gallery_merge_video: bool | None
     comment_render_enable: bool | None
     comment_limit: int | None
@@ -226,6 +267,12 @@ class ParserConfig(ConfigNodeContainer):
     youtube: ParserItem
     iwara: ParserItem
     shipinhao: ParserItem
+    wechat_article: ParserItem
+    miyoushe: ParserItem
+    taptap: ParserItem
+    steam: ParserItem
+    pixiv: ParserItem
+    lofter: ParserItem
 
     def __init__(self, nodes: list[dict[str, Any]]):
         super().__init__(nodes, item_cls=ParserItem)
@@ -238,16 +285,53 @@ class ParserConfig(ConfigNodeContainer):
 
 
 class PluginConfig(ConfigNode):
+    _GROUPS: ClassVar[dict[str, tuple[str, ...]]] = {
+        "session": ("whitelist", "blacklist", "debounce_interval"),
+        "mode": (
+            "qq_official_mode",
+            "qq_official_lowest_quality",
+            "qq_official_video_max_mb",
+            "llm_tool_mode",
+            "image_merge_threshold",
+        ),
+        "sending": (
+            "forward_threshold",
+            "single_heavy_render_card",
+            "audio_to_file",
+            "long_text_threshold",
+            "show_download_fail_tip",
+        ),
+        "network": (
+            "proxy",
+            "source_max_size",
+            "source_max_minute",
+            "download_retry_times",
+            "download_timeout",
+            "common_timeout",
+        ),
+        "search_translate": (
+            "search_default_platform",
+            "translate_enable",
+            "translate_target",
+            "translate_provider",
+        ),
+        "render_cache": ("render_engine", "clean_cron"),
+    }
+
     whitelist: list[str]
     blacklist: list[str]
 
-    arbiter: bool
     qq_official_mode: bool
     qq_official_video_max_mb: int
     qq_official_lowest_quality: bool
     image_merge_threshold: int
     llm_tool_mode: bool
     render_engine: str
+    search_default_platform: str
+    long_text_threshold: int
+    translate_enable: bool
+    translate_target: str
+    translate_provider: str
     debounce_interval: int
 
     source_max_size: int
@@ -271,14 +355,10 @@ class PluginConfig(ConfigNode):
     _plugin_name = "astrbot_plugin_parser"
 
     def __init__(self, config: AstrBotConfig, context: Context):
-        # 旧配置文件里可能还没有这些键
-        config.setdefault("qq_official_mode", False)
-        config.setdefault("qq_official_video_max_mb", 30)
-        config.setdefault("qq_official_lowest_quality", True)
-        config.setdefault("image_merge_threshold", 4)
-        config.setdefault("llm_tool_mode", False)
-        config.setdefault("render_engine", "auto")
+        migrated = self._migrate(config)
         super().__init__(config)
+        if migrated:
+            self.save_config()
         self.context = context
         self.admins_id = self.context.get_config().get("admins_id", [])
 
@@ -342,6 +422,24 @@ class PluginConfig(ConfigNode):
             self.save_config()
 
         self.parser = ParserConfig(self.parsers_template)
+
+    @classmethod
+    def _migrate(cls, config: AstrBotConfig) -> bool:
+        """沿用旧版平铺的配置值, 返回是否有改动
+
+        AstrBot 载入时会删掉 schema 里没有的顶层键, 所以旧键以隐藏项的形式留在
+        schema 里, 靠 config_version 判断是否已经搬过。
+        """
+        changed = False
+        if config.get("config_version", 0) < 1:
+            for group, keys in cls._GROUPS.items():
+                box = config.setdefault(group, {})
+                box.update({key: config[key] for key in keys if key in config})
+            config["config_version"] = 1
+            changed = True
+        for item in config.get("parsers_template") or []:
+            changed |= regroup(item, ParserItem._GROUPS)
+        return changed
 
     @staticmethod
     def load_parser_template(file: Path) -> list[dict[str, Any]]:

@@ -12,11 +12,14 @@ from curl_cffi import requests as curl_requests
 
 from astrbot.api import logger
 
+from ..comment_card import CommentCardService
 from ..config import PluginConfig
 from ..data import MediaContent, Platform, SendGroup, TextContent, VideoContent
 from ..download import Downloader
 from ..exception import ParseException
+from ..live_photo import GalleryItem, build_gallery
 from .base import BaseParser, handle
+from .comments.xiaoheihe import parse_comments
 
 V4_EP = (
     "V1ZCERzVgMWrKv+VcTl5QmS9JuPWLOQ8A0mACeTyYXtTbiguOrHhwaqnagZ6zdAgF"
@@ -155,6 +158,7 @@ class XiaoheiheParser(BaseParser):
         self.headers["referer"] = "https://www.xiaoheihe.cn/"
         # 匿名设备 token, 首次解析时通过指纹接口换取, 之后复用
         self._anon_token: str | None = None
+        self.comment_service = CommentCardService(self)
 
     @handle(
         "xiaoheihe.cn/app/bbs/link",
@@ -191,26 +195,43 @@ class XiaoheiheParser(BaseParser):
     # ---------------- 帖子 ----------------
 
     async def _parse_bbs_by_link_id(self, link_id: str):
-        link = await self._fetch_link(link_id)
+        link, comment_groups = await self._fetch_link(link_id)
 
         title = self._clean_text(str(link.get("title") or "")) or None
         final_url = f"https://www.xiaoheihe.cn/app/bbs/link/{link_id}"
         author = self._build_author(link)
 
-        body_text, image_urls = self._parse_body_text_and_images(link)
+        segments = self._parse_body_segments(link)
+        body_text = "\n\n".join(value for kind, value in segments if kind == "text")
+        image_urls = [value for kind, value in segments if kind == "image"]
         video_content = self._build_video_content(link, link_id)
         show_body_text = bool(self.mycfg.show_body_text)
-        text_content = TextContent(body_text) if show_body_text and body_text else None
 
+        live_urls = self._live_urls(link)
+        images = await build_gallery(
+            self,
+            [
+                GalleryItem(u, live_urls.get(self._image_dedup_key(u)))
+                for u in image_urls
+            ],
+            headers=self.headers,
+        )
         contents: list[MediaContent] = []
-        if image_urls:
-            contents.extend(
-                self.create_image_contents(image_urls, headers=self.headers)
-            )
+        if show_body_text and len(images) != len(image_urls):
+            # 实况图已合成一条视频, 正文文字放在前面, 视频单独跟上
+            contents.extend(TextContent(v) for kind, v in segments if kind == "text")
+            contents.extend(images)
+        elif show_body_text:
+            # 文字和图片按原文顺序穿插
+            remaining = iter(images)
+            for kind, value in segments:
+                contents.append(
+                    TextContent(value) if kind == "text" else next(remaining)
+                )
+        else:
+            contents.extend(images)
         if video_content is not None:
             contents.append(video_content)
-        if text_content is not None:
-            contents.append(text_content)
 
         info_parts: list[str] = []
         if image_urls:
@@ -218,13 +239,13 @@ class XiaoheiheParser(BaseParser):
         if video_content is not None:
             info_parts.append("正文视频 1 个")
 
-        return self.result(
+        result = self.result(
             title=title,
             text=None if show_body_text else (body_text or None),
             url=final_url,
             author=author,
             contents=contents,
-            send_groups=self._build_send_groups(contents),
+            send_groups=self._build_send_groups(contents, preserve_order=True),
             extra={
                 "info": "，".join(info_parts) if info_parts else None,
                 "body_image_urls": image_urls,
@@ -234,7 +255,15 @@ class XiaoheiheParser(BaseParser):
             },
         )
 
-    async def _fetch_link(self, link_id: str) -> dict[str, Any]:
+        async def fetch_comments():
+            return parse_comments(link, comment_groups)
+
+        if comment_groups:
+            self.comment_service.attach(result, link_id, fetch_comments)
+        return result
+
+    async def _fetch_link(self, link_id: str) -> tuple[dict[str, Any], list]:
+        """返回 (帖子, 首页评论)"""
         params = {
             "link_id": link_id,
             "is_first": "1",
@@ -250,7 +279,7 @@ class XiaoheiheParser(BaseParser):
         link = result.get("link") if isinstance(result, dict) else None
         if not isinstance(link, dict):
             raise ParseException("小黑盒 link/tree 缺少 link 节点")
-        return link
+        return link, result.get("comments") or []
 
     async def _device_cookies(self) -> dict[str, str] | None:
         """配置里没有 x_xhh_tokenid 时, 用指纹接口换一个匿名设备 token"""
@@ -375,12 +404,16 @@ class XiaoheiheParser(BaseParser):
         return result if isinstance(result, dict) else {}
 
     @staticmethod
-    def _build_send_groups(contents: list[MediaContent]) -> list[SendGroup]:
+    def _build_send_groups(
+        contents: list[MediaContent], *, preserve_order: bool = False
+    ) -> list[SendGroup]:
         """视频从合并转发里拆出来单独发送"""
         send_groups: list[SendGroup] = []
         primary = [cont for cont in contents if not isinstance(cont, VideoContent)]
         if primary:
-            send_groups.append(SendGroup(contents=primary))
+            send_groups.append(
+                SendGroup(contents=primary, preserve_order=preserve_order)
+            )
         for cont in contents:
             if isinstance(cont, VideoContent):
                 send_groups.append(SendGroup(contents=[cont], force_merge=False))
@@ -648,64 +681,66 @@ class XiaoheiheParser(BaseParser):
             video_name=f"{stem}.mp4" if stem else None,
         )
 
-    def _parse_body_text_and_images(
-        self, link: dict[str, Any]
-    ) -> tuple[str, list[str]]:
+    def _parse_body_segments(self, link: dict[str, Any]) -> list[tuple[str, str]]:
+        """把正文拆成按原文顺序排列的 ("text", 文字) / ("image", 图片地址)"""
         raw_text = link.get("text")
         if not isinstance(raw_text, str) or not raw_text.strip():
-            return "", []
+            return []
         try:
             blocks = json.loads(raw_text)
         except json.JSONDecodeError:
-            return self._clean_text(raw_text), []
-
+            blocks = None
         if not isinstance(blocks, list):
-            return self._clean_text(raw_text), []
+            text = self._clean_text(raw_text)
+            return [("text", text)] if text else []
 
-        text_parts: list[str] = []
-        image_urls: list[str] = []
+        segments: list[tuple[str, str]] = []
         seen_images: set[str] = set()
+
+        def push_text(text: str) -> None:
+            if not text:
+                return
+            if segments and segments[-1][0] == "text":
+                text = f"{segments.pop()[1]}\n\n{text}"
+            segments.append(("text", text))
+
+        def push_image(raw_url: str) -> None:
+            url = self._normalize_image_url(raw_url.strip())
+            key = self._image_dedup_key(url)
+            if key and key not in seen_images:
+                seen_images.add(key)
+                segments.append(("image", url))
 
         for block in blocks:
             if not isinstance(block, dict):
                 continue
-
-            block_type = str(block.get("type") or "")
-            if block_type == "img":
-                url = self._normalize_image_url(str(block.get("url") or "").strip())
-                dedup_key = self._image_dedup_key(url)
-                if url and dedup_key and dedup_key not in seen_images:
-                    seen_images.add(dedup_key)
-                    image_urls.append(url)
+            if block.get("type") == "img":
+                push_image(str(block.get("url") or ""))
                 continue
+            for part in re.split(
+                r"(<img\b[^>]*>)", str(block.get("text") or ""), flags=re.I
+            ):
+                if not re.match(r"<img\b", part, re.I):
+                    push_text(self._html_block_to_text(part))
+                elif src := re.search(
+                    r"data-original=\"([^\"]+)\"", part, re.I
+                ) or re.search(r"\bsrc=\"([^\"]+)\"", part, re.I):
+                    push_image(src.group(1))
+        return segments
 
-            html_text = str(block.get("text") or "")
-            if html_text:
-                cleaned = self._html_block_to_text(html_text)
-                if cleaned:
-                    text_parts.append(cleaned)
-                for image_url in self._extract_images_from_html_block(html_text):
-                    dedup_key = self._image_dedup_key(image_url)
-                    if dedup_key and dedup_key not in seen_images:
-                        seen_images.add(dedup_key)
-                        image_urls.append(image_url)
-
-        text = "\n\n".join(part for part in text_parts if part).strip()
-        return text, image_urls
-
-    def _extract_images_from_html_block(self, html_block: str) -> list[str]:
-        urls: list[str] = []
-        seen_keys: set[str] = set()
-        for matched in re.finditer(
-            r"data-original=\"([^\"]+)\"|src=\"([^\"]+)\"", html_block, re.I
-        ):
-            candidate = matched.group(1) or matched.group(2) or ""
-            normalized = self._normalize_image_url(candidate)
-            dedup_key = self._image_dedup_key(normalized)
-            if normalized and dedup_key and dedup_key not in seen_keys:
-                seen_keys.add(dedup_key)
-                urls.append(normalized)
-        return urls
+    def _live_urls(self, link: dict[str, Any]) -> dict[str, str]:
+        """正文图片 -> 实况片段"""
+        try:
+            blocks = json.loads(link.get("text") or "")
+        except (TypeError, json.JSONDecodeError):
+            return {}
+        return {
+            self._image_dedup_key(html.unescape(str(block.get("url") or ""))): str(
+                block["live_url"]
+            )
+            for block in (blocks if isinstance(blocks, list) else ())
+            if isinstance(block, dict) and block.get("live_url")
+        }
 
     def _normalize_image_url(self, url: str) -> str:
         if not url:

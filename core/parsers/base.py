@@ -5,9 +5,11 @@ from asyncio import Task, TimeoutError, sleep
 from collections.abc import Callable, Coroutine, Sequence
 from pathlib import Path
 from re import Match, Pattern, compile
+from traceback import format_exc
 from typing import TYPE_CHECKING, Any, ClassVar, TypeVar, cast
 
 from aiohttp import ClientError, ClientSession, ClientTimeout
+from astrbot.api import logger
 from typing_extensions import Unpack
 
 from ..config import ParserItem, PluginConfig
@@ -161,7 +163,22 @@ class BaseParser:
         Raises:
             ParseException: 解析失败时抛出
         """
-        return await self._handlers[keyword](self, searched)
+        try:
+            return await self._handlers[keyword](self, searched)
+        except TimeoutError as e:
+            raise ParseException("请求超时，请稍后重试") from e
+        except ClientError as e:
+            raise ParseException(f"请求失败: {e}") from e
+        except ParseException:
+            raise
+        except Exception as e:
+            # 作品被删时各平台报错五花八门 (接口错误码、缺字段), 统一给一句能看懂的
+            logger.warning(
+                f"[{self.platform.display_name}] 解析时出现意外错误\n{format_exc()}"
+            )
+            raise ParseException(
+                "解析失败，作品可能已删除，或网络、平台接口异常"
+            ) from e
 
     async def parse_with_redirect(
         self,

@@ -4,6 +4,7 @@ import re
 
 from ...exception import ParseException
 from ..base import handle
+from ..comments import zhihu as zhihu_comments
 
 
 class ZhihuHandlerMixin:
@@ -37,6 +38,14 @@ class ZhihuHandlerMixin:
     )
     async def _parse_pin(self, searched: re.Match[str]):
         return await self.parse_pin(searched.group("pin_id"))
+
+    def _with_comments(self, result, kind: str, cid: str):
+        """知乎评论接口必须登录, 没配 Cookie 时不附评论区"""
+        if self.mycfg.cookies:
+            self.comment_service.attach(
+                result, cid, lambda: zhihu_comments.fetch(self, kind, cid)
+            )
+        return result
 
     async def parse_article(self, article_id: str):
         url = self._article_url(article_id)
@@ -76,7 +85,7 @@ class ZhihuHandlerMixin:
             request_headers=request_headers,
         )
 
-        return self.result(
+        result = self.result(
             title=str(article.get("title") or "知乎文章"),
             text=card_text,
             author=author,
@@ -86,6 +95,7 @@ class ZhihuHandlerMixin:
             send_groups=send_groups,
             extra={"info": self._build_article_card_meta(article, stats)},
         )
+        return self._with_comments(result, "articles", article_id)
 
     async def parse_answer(self, question_id: str, answer_id: str):
         url = self._answer_url(question_id, answer_id)
@@ -137,7 +147,7 @@ class ZhihuHandlerMixin:
             request_headers=request_headers,
         )
 
-        return self.result(
+        result = self.result(
             title=str(question.get("title") or "知乎回答"),
             text=card_text,
             author=author,
@@ -147,6 +157,7 @@ class ZhihuHandlerMixin:
             send_groups=send_groups,
             extra={"info": self._build_answer_card_meta(answer_stats)},
         )
+        return self._with_comments(result, "answers", answer_id)
 
     async def parse_question(self, question_id: str):
         url = self._question_url(question_id)
@@ -257,7 +268,7 @@ class ZhihuHandlerMixin:
             request_headers=request_headers,
         )
 
-        return self.result(
+        result = self.result(
             title=card_title,
             text=None,
             author=author,
@@ -267,3 +278,4 @@ class ZhihuHandlerMixin:
             send_groups=send_groups,
             extra={"info": self._build_pin_card_meta(payload)},
         )
+        return self._with_comments(result, "pins", pin_id)

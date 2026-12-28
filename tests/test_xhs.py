@@ -36,6 +36,10 @@ def xhs(monkeypatch):
     )
 
 
+def build(parser, note_page):
+    return asyncio.run(parser._build_result(note_page))
+
+
 def make_parser(xhs, *, comment_enable=True):
     parser = xhs.parser.XHSParser.__new__(xhs.parser.XHSParser)
     parser.headers = {}
@@ -47,6 +51,7 @@ def make_parser(xhs, *, comment_enable=True):
     )
     parser.card = SimpleNamespace(build=Mock(return_value="CARD"))
     parser.comment_enable = comment_enable
+    parser.mycfg = SimpleNamespace(live_photo_enable=None, live_photo_merge_video=None)
     return parser
 
 
@@ -143,7 +148,7 @@ def test_model_prefers_watermark_free_media(xhs):
 
 def test_gallery_sends_note_card_then_images(xhs):
     parser = make_parser(xhs)
-    result = parser._build_result(page(xhs))
+    result = build(parser, page(xhs))
 
     card_group, image_group = result.send_groups
     assert card_group.contents == ["CARD"]
@@ -159,7 +164,7 @@ def test_gallery_sends_note_card_then_images(xhs):
 @pytest.mark.parametrize(("comments", "groups"), [(2, 2), (0, 1)])
 def test_video_sends_comments_separately(xhs, comments, groups):
     parser = make_parser(xhs)
-    result = parser._build_result(page(xhs, video=True, comments=comments))
+    result = build(parser, page(xhs, video=True, comments=comments))
 
     assert len(result.send_groups) == groups
     assert result.send_groups[0].contents == result.contents
@@ -174,11 +179,11 @@ def test_video_sends_comments_separately(xhs, comments, groups):
 
 def test_comment_switch_keeps_note_card(xhs):
     parser = make_parser(xhs, comment_enable=False)
-    parser._build_result(page(xhs, comments=3))
+    build(parser, page(xhs, comments=3))
     assert parser.card.build.call_args.args[1] == []
 
     parser.card.build.reset_mock()
-    parser._build_result(page(xhs, video=True, comments=3))
+    build(parser, page(xhs, video=True, comments=3))
     parser.card.build.assert_not_called()
 
 

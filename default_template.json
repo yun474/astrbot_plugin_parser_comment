@@ -1,20 +1,30 @@
 [
   {
     "__template_key": "bilibili",
-    "miniapp_parse_enable": false,
     "enable": true,
     "use_proxy": false,
     "cookies": "",
-    "video_codecs": "AVC",
     "video_quality": "_720P",
+    "video_codec_list": [
+      "AVC",
+      "AV1",
+      "HEV"
+    ],
     "poster_render_enable": true,
-    "comment_render_enable": true,
-    "comment_show_replies": true,
-    "comment_limit": 9,
-    "comment_filter_text": true,
-    "comment_filter_qr": false,
-    "comment_qr_check_max": 4,
-    "comment_merge_with_video": false
+    "miniapp_parse_enable": false,
+    "comment": {
+      "comment_render_enable": true,
+      "comment_limit": 9,
+      "comment_show_replies": true,
+      "comment_merge_with_video": false,
+      "comment_filter_text": true,
+      "comment_filter_qr": false,
+      "comment_qr_check_max": 4
+    },
+    "gallery": {
+      "live_photo_enable": true,
+      "live_photo_merge_video": true
+    }
   },
   {
     "__template_key": "douyin",
@@ -22,30 +32,59 @@
     "use_proxy": false,
     "cookies": "",
     "video_quality": "1080p",
-    "comment_render_enable": true,
-    "comment_show_replies": true,
-    "comment_limit": 9,
-    "comment_merge_with_video": false
+    "comment": {
+      "comment_render_enable": true,
+      "comment_limit": 9,
+      "comment_show_replies": true,
+      "comment_merge_with_video": false
+    },
+    "gallery": {
+      "live_photo_enable": true,
+      "gallery_merge_video": false
+    }
   },
   {
     "__template_key": "kuaishou",
     "enable": true,
     "use_proxy": false,
-    "cookies": ""
+    "cookies": "",
+    "comment": {
+      "comment_render_enable": true,
+      "comment_limit": 9,
+      "comment_show_replies": true
+    },
+    "gallery": {
+      "gallery_merge_video": false
+    }
   },
   {
     "__template_key": "weibo",
     "enable": true,
     "use_proxy": false,
-    "cookies": ""
+    "cookies": "",
+    "comment": {
+      "comment_render_enable": true,
+      "comment_limit": 9,
+      "comment_show_replies": true
+    },
+    "gallery": {
+      "live_photo_enable": true,
+      "live_photo_merge_video": true
+    }
   },
   {
     "__template_key": "xhs",
     "enable": true,
     "use_proxy": false,
     "cookies": "",
-    "comment_render_enable": true,
-    "comment_show_replies": true
+    "comment": {
+      "comment_render_enable": true,
+      "comment_show_replies": true
+    },
+    "gallery": {
+      "live_photo_enable": true,
+      "live_photo_merge_video": true
+    }
   },
   {
     "__template_key": "xiaoheihe",
@@ -53,6 +92,15 @@
     "use_proxy": false,
     "cookies": "",
     "show_body_text": true,
-    "video_send_mode": "first"
+    "video_send_mode": "first",
+    "comment": {
+      "comment_render_enable": true,
+      "comment_limit": 9,
+      "comment_show_replies": true
+    },
+    "gallery": {
+      "live_photo_enable": true,
+      "live_photo_merge_video": true
+    }
   }
 ]

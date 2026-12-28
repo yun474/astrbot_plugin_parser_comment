@@ -113,6 +113,20 @@ class CookieJar:
             secure=parsed.scheme == "https",
         )
 
+    def browser_cookies(self) -> list[dict]:
+        """转成 Playwright context.add_cookies() 的格式"""
+        return [
+            {
+                "name": c.name,
+                "value": c.value,
+                "domain": c.domain,
+                "path": c.path,
+                "secure": c.secure,
+            }
+            for c in self.cookies
+            if not c.is_expired()
+        ]
+
     def purge_expired(self) -> None:
         self.cookies = [c for c in self.cookies if not c.is_expired()]
         self._sync_cookies_str()

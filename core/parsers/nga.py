@@ -4,15 +4,19 @@ import random
 import re
 import time
 from typing import ClassVar
+from urllib.parse import urlencode
 
 from aiohttp import ClientError
 from bs4 import BeautifulSoup, Tag
+from yarl import URL
 
+from ..comment_card import CommentCardService
 from ..config import PluginConfig
 from ..cookie import CookieJar
 from ..download import Downloader
 from ..exception import ParseException
 from .base import BaseParser, Platform, handle
+from .comments import nga as nga_comments
 
 
 class NGAParser(BaseParser):
@@ -24,7 +28,7 @@ class NGAParser(BaseParser):
         self.mycfg = config.parser.nga
         self.headers.update(
             {
-                "Referer": "https://nga.178.com/",
+                "Referer": "https://bbs.nga.cn/",
                 "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
                 "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
                 "Accept-Encoding": "gzip, deflate",
@@ -32,14 +36,60 @@ class NGAParser(BaseParser):
                 "Upgrade-Insecure-Requests": "1",
             }
         )
-        self.base_img_url = "https://img.nga.178.com/attachments"
-        self.cookiejar = CookieJar(config, self.mycfg, domain="nga.178.com")
+        # nga.178.com 已整体跳转到 bbs.nga.cn，旧图床 img.nga.178.com 不再可用
+        self.base_img_url = "https://img.nga.cn/attachments"
+        self.cookiejar = CookieJar(config, self.mycfg, domain="bbs.nga.cn")
         if self.cookiejar.cookies_str:
             self.headers["cookie"] = self.cookiejar.cookies_str
+        self.comment_service = CommentCardService(self)
 
     @staticmethod
     def nga_url(tid: str | int) -> str:
-        return f"https://nga.178.com/read.php?tid={tid}"
+        return f"https://bbs.nga.cn/read.php?tid={tid}"
+
+    def _image_url(self, raw: str) -> str:
+        """帖子里的图片可能是 ./ 开头的附件路径，也可能是完整地址"""
+        if raw.startswith(("http://", "https://")):
+            return re.sub(
+                r"^https?://img\.nga\.178\.com/attachments", self.base_img_url, raw
+            )
+        return f"{self.base_img_url}/{raw.removeprefix('.').lstrip('/')}"
+
+    async def _get_page(self, url: str) -> str:
+        """请求 NGA 页面; 访客首次访问会返回 403 和一段设置 guestJs 的脚本, 照做后重试"""
+        for attempt in range(2):
+            try:
+                async with self.session.get(
+                    url, headers=self.headers, allow_redirects=True
+                ) as resp:
+                    # 页面是 GBK，个别帖子夹有非法字节，替换掉而不是整页失败
+                    text = await resp.text(errors="replace")
+            except ClientError as e:
+                raise ParseException(f"请求失败: {e}")
+            if resp.status == 200:
+                return text
+            matched = re.search(r"document\.cookie\s*=\s*['\"]guestJs=([^;'\"]+)", text)
+            if attempt or resp.status != 403 or not matched:
+                break
+            # 首次 403 下发的会话 Cookie 要和 guestJs 一起带上
+            self.session.cookie_jar.update_cookies(
+                {"guestJs": matched.group(1)}, response_url=URL(url)
+            )
+            # 等待一小段时间（模拟 JavaScript 的 setTimeout）, 加随机参数避免缓存
+            await asyncio.sleep(0.3)
+            url = f"{url}{'&' if '?' in url else '?'}rand={random.randint(0, 999)}"
+        raise ParseException(f"无法获取页面, HTTP {resp.status}")
+
+    async def get_json(self, path: str, params: dict) -> dict:
+        """请求 JSON 版页面, 返回 data 部分"""
+        query = urlencode({**params, "__output": 8})
+        text = await self._get_page(f"https://bbs.nga.cn/{path}?{query}")
+        # 正文里可能夹着未转义的控制字符
+        payload = json.loads(text, strict=False)
+        if error := payload.get("error"):
+            reason = next(iter(error.values()), "") if isinstance(error, dict) else ""
+            raise ParseException(f"NGA 返回错误: {reason}")
+        return payload.get("data") or {}
 
     # ("ngabbs.com", r"https?://ngabbs\.com/read\.php\?tid=(?P<tid>\d+)(?:[&#A-Za-z\d=_-]+)?"),
     # ("nga.178.com", r"https?://nga\.178\.com/read\.php\?tid=(?P<tid>\d+)(?:[&#A-Za-z\d=_-]+)?"),
@@ -51,50 +101,7 @@ class NGAParser(BaseParser):
         # 从匹配对象中获取原始URL
         tid = searched.group("tid")
         url = self.nga_url(tid)
-        html = None
-        async with self.session.get(
-            url, headers=self.headers, allow_redirects=True
-        ) as resp:
-            try:
-                # 第一次请求可能返回403，但包含设置cookie的JavaScript
-                html = await resp.text()
-
-                # 如果返回403且包含guestJs cookie设置，提取cookie并重试
-                if resp.status == 403 and "guestJs" in html:
-                    # 从JavaScript中提取guestJs cookie值
-                    cookie_match = re.search(
-                        r"document\.cookie\s*=\s*['\"]guestJs=([^;'\"]+)",
-                        html,
-                    )
-                    if cookie_match:
-                        guest_js = cookie_match.group(1)
-                        # 等待一小段时间（模拟JavaScript的setTimeout）
-                        await asyncio.sleep(0.3)
-
-                        # 添加随机参数避免缓存（模拟JavaScript的行为）
-                        rand_param = random.randint(0, 999)
-                        separator = "&" if "?" in url else "?"
-                        retry_url = f"{url}{separator}rand={rand_param}"
-                        clean_headers = self.headers.copy()
-                        clean_headers["Cookie"] = f"guestJs={guest_js}"
-                        async with self.session.get(
-                            retry_url,
-                            headers=clean_headers,
-                            allow_redirects=True,
-                        ) as retry_resp:
-                            html = await retry_resp.text()
-                            # 用 retry_resp 的状态继续后面的检查
-                            resp = retry_resp
-                            if resp.status != 200:
-                                raise ParseException(
-                                    f"仍无法获取页面, HTTP {resp.status}"
-                                )
-
-            except ClientError as e:
-                raise ParseException(f"请求失败: {e}")
-
-        if resp.status != 200:
-            raise ParseException(f"无法获取页面, HTTP {resp.status}")
+        html = await self._get_page(url)
 
         # 简单识别是否需要登录或被拦截
         if "需要" in html and ("登录" in html or "请登录" in html):
@@ -147,17 +154,20 @@ class NGAParser(BaseParser):
             text = content_tag.get_text("\n", strip=True)
             # 清理 BBCode 标签并限制长度
             img_urls: list[str] = re.findall(r"\[img\](.*?)\[/img\]", text)
-            img_urls = [self.base_img_url + url[1:] for url in img_urls]
+            img_urls = [self._image_url(url.strip()) for url in img_urls]
             contents.extend(self.create_image_contents(img_urls))
             text = self.clean_nga_text(text)
 
-        return self.result(
+        result = self.result(
             title=title,
             text=text,
             url=url,
             author=author,
             contents=contents,
             timestamp=timestamp,
+        )
+        return self.comment_service.attach(
+            result, tid, lambda: nga_comments.fetch(self, tid)
         )
 
     @staticmethod

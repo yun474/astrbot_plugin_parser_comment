@@ -7,6 +7,7 @@ import re
 from dataclasses import asdict
 from pathlib import Path
 from time import monotonic
+from typing import ClassVar
 
 from aiohttp import ClientTimeout
 from astrbot.api import logger
@@ -31,6 +32,8 @@ class BiliCommentService:
     WBI_API_URL = "https://api.bilibili.com/x/v2/reply/wbi/main"
     LEGACY_API_URL = "https://api.bilibili.com/x/v2/reply"
     COMMENT_TYPE_VIDEO = 1
+    KIND_NAMES: ClassVar[dict[int, str]] = {COMMENT_TYPE_VIDEO: "视频", 12: "专栏"}
+    """评论区类型 -> 卡片上的叫法, 其余 (11 图片动态、17 文字动态) 都叫动态"""
     MAX_FETCH_PAGES = 5
     COMMENT_PAGE_SIZE = 20
 
@@ -334,7 +337,11 @@ class BiliCommentService:
         qr_check_counter = [0]
 
         headers, authenticated = await self.web.headers()
-        referer = f"https://www.bilibili.com/video/av{oid}"
+        referer = (
+            f"https://www.bilibili.com/video/av{oid}"
+            if type_ == self.COMMENT_TYPE_VIDEO
+            else "https://www.bilibili.com/"
+        )
         headers["Referer"] = referer
 
         def enough() -> bool:
@@ -554,6 +561,7 @@ class BiliCommentService:
                 up_name=up_name,
                 total=total,
                 cover_path=cover_path,
+                kind=self.KIND_NAMES.get(type_, "动态"),
             )
             logger.debug(
                 f"[Bilibili-comments] {oid} 获取 {fetched - started:.2f}s / "

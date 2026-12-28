@@ -34,8 +34,10 @@ class InstagramParser(BaseParser):
         )
         self.cookiejar = CookieJar(config, self.mycfg, domain="instagram.com")
 
-    async def _gallery_dl_image_urls(self, url: str) -> list[str]:
-        cmd = [sys.executable, "-m", "gallery_dl", "-j"]
+    async def _gallery_dl_image_urls(self, url: str, *options: str) -> list[str]:
+        cmd = [sys.executable, "-m", "gallery_dl", "-j", *options]
+        if self.proxy:
+            cmd += ["--proxy", self.proxy]
         if self.cookiejar.cookie_file.exists():
             cmd += ["--cookies", str(self.cookiejar.cookie_file)]
         cmd.append(url)
@@ -320,6 +322,16 @@ class InstagramParser(BaseParser):
         """直链带 oh / oe 签名, 每次解析都不同; 有 shortcode 时按帖子 + 序号命名"""
         stem = stem or hashlib.md5(f"{v_url}|{a_url}".encode()).hexdigest()[:16]
         return self.cfg.cache_dir / f"{stem}.mp4"
+
+    # 不带编号的“全部快拍”和精选集一次会有几十条, 不处理
+    @handle(
+        "instagram.com/stories/",
+        r"instagram\.com/stories/(?!highlights/)(?P<user>[\w.]+)/(?P<story_id>\d+)",
+    )
+    async def _parse_story(self, searched: re.Match[str]):
+        from .instagram_story import parse_story
+
+        return await parse_story(self, searched["user"], searched["story_id"])
 
     @handle(
         "instagram.com",

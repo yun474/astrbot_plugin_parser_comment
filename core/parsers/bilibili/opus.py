@@ -18,6 +18,8 @@ class ImageNode(Struct, tag="ImageNode"):
     """图片链接"""
     alt: str | None = None
     """图片描述"""
+    live_url: str | None = None
+    """实况片段"""
 
 
 class Author(Struct):
@@ -34,6 +36,7 @@ class Image(Struct):
     """图文动态图片信息"""
 
     url: str
+    live_url: str | None = None
     # width: int
     # height: int
     # size: float
@@ -78,12 +81,29 @@ class Stat(Struct):
     coin: dict[str, Any] | None = None
 
 
+class TopAlbum(Struct):
+    """顶部相册"""
+
+    pics: list[Image] = []
+
+
+class TopDisplay(Struct):
+    album: TopAlbum | None = None
+
+
+class Top(Struct):
+    """顶部模块，图片动态的图片放在这里而不在正文段落里"""
+
+    display: TopDisplay | None = None
+
+
 class Module(Struct):
     """图文动态模块"""
 
     module_type: str
     module_author: Author | None = None
     module_content: Content | None = None
+    module_top: Top | None = None
     # module_stat: OpusStat | None = None
 
 
@@ -128,6 +148,7 @@ class OpusItem(Struct):
 
     def gen_text_img(self) -> Generator[TextNode | ImageNode, None, None]:
         """生成图文节点（保持顺序）"""
+        has_image = False
         for module in self.item.modules:
             if module.module_type == "MODULE_TYPE_CONTENT" and module.module_content:
                 for paragraph in module.module_content.paragraphs:
@@ -143,7 +164,20 @@ class OpusItem(Struct):
                     # 处理图片段落
                     if paragraph.pic and paragraph.pic.pics:
                         for pic in paragraph.pic.pics:
-                            yield ImageNode(url=pic.url)
+                            has_image = True
+                            yield ImageNode(url=pic.url, live_url=pic.live_url)
+
+        # 正文里已有图片时，顶部相册是同一批图，不重复发送
+        if not has_image:
+            for pic in self._album_pics():
+                yield ImageNode(url=pic.url, live_url=pic.live_url)
+
+    def _album_pics(self) -> list[Image]:
+        for module in self.item.modules:
+            top = module.module_top
+            if top and top.display and top.display.album:
+                return top.display.album.pics
+        return []
 
     def _extract_text_from_nodes(self, nodes: list[dict[str, Any]]) -> str:
         """从节点列表中提取文本内容"""

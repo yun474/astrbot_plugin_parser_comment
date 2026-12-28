@@ -126,6 +126,23 @@ class DouyinParser(BaseParser):
 
         return await parse_track(self, searched.group("track_id"))
 
+    # https://live.douyin.com/646454278948
+    @handle("live.douyin", r"live\.douyin\.com/(?P<web_rid>\d+)")
+    async def _parse_live(self, searched: re.Match[str]):
+        from .live import parse_live
+
+        return await parse_live(self, searched.group("web_rid"))
+
+    # App 分享的直播短链会跳到这里
+    @handle(
+        "webcast.amemv.com",
+        r"webcast\.amemv\.com/douyin/webcast/reflow/(?P<room_id>\d+)",
+    )
+    async def _parse_shared_live(self, searched: re.Match[str]):
+        from .live import parse_shared_live
+
+        return await parse_shared_live(self, searched.group("room_id"))
+
     # 汽水音乐 App 分享的短链
     @handle("qishui.douyin", r"qishui\.douyin\.com/s/[a-zA-Z0-9_\-]+")
     async def _parse_qishui_short_link(self, searched: re.Match[str]):
@@ -254,7 +271,12 @@ class DouyinParser(BaseParser):
         last_error = ParseException("抖音分享页解析失败")
         for round_no in range(2):
             for url in list(candidates):
-                text = await self._fetch_share_page(url)
+                try:
+                    text = await self._fetch_share_page(url)
+                except (ClientError, asyncio.TimeoutError, ParseException) as e:
+                    logger.warning(f"[抖音] 分享页打不开, 换备用域名: {url}, {e!r}")
+                    last_error = ParseException("抖音分享页打不开，请稍后重试")
+                    continue
                 if self._is_waf_challenge(text):
                     logger.warning(f"[抖音] 分享页触发人机验证: {url}")
                     last_error = ParseException(
@@ -320,7 +342,7 @@ class DouyinParser(BaseParser):
         has_dynamic = any(isinstance(c, DynamicContent) for c in contents)
         if self.mycfg.gallery_merge_video and (len(contents) >= 2 or has_dynamic):
             from ...exception import DownloadException
-            from .gallery_video import merge_gallery_video
+            from ...gallery_video import merge_gallery_video
 
             duration = sum(
                 image.video.duration / 1000
@@ -354,11 +376,11 @@ class DouyinParser(BaseParser):
             ]
         return contents
 
-    def _gallery_send_groups(self, contents, vid, title, author, *, kind):
+    def _gallery_send_groups(self, contents, vid, title, author, *, kind, cover=None):
         from ...data import SendGroup
 
         groups = self.comment_service.build_send_groups(
-            contents, vid, title, author, kind=kind
+            contents, vid, title, author, kind=kind, cover=cover
         )
         if self.mycfg.gallery_merge_video and kind == "note":
             if not groups:
@@ -366,8 +388,17 @@ class DouyinParser(BaseParser):
             groups[0].render_card = False
         return groups
 
+    @staticmethod
+    def _first_image_url(images) -> str | None:
+        """图集首图, 给评论区卡片当缩略图"""
+        return next((i.url_list[0] for i in images or () if i.url_list), None)
+
     async def parse_video(self, ty: str, vid: str):
-        await self.ensure_ttwid()
+        try:
+            await self.ensure_ttwid()
+        except ParseException as e:
+            # 分享页不带 ttwid 多数时候也能打开, 注册失败不必放弃
+            logger.warning(f"[抖音] 匿名 ttwid 获取失败, 直接请求分享页: {e}")
         url, video_data = await self._load_share_data(ty, vid)
         logger.debug(
             f"[抖音] 解析成功 - 作者: {video_data.author.nickname}, 描述: {video_data.desc[:50]}..."
@@ -408,6 +439,7 @@ class DouyinParser(BaseParser):
                 video_data.desc,
                 video_data.author.nickname,
                 kind="note" if video_data.images else ty,
+                cover=self._first_image_url(video_data.images) or video_data.cover_url,
             ),
             timestamp=video_data.create_time,
         )
@@ -579,7 +611,12 @@ class DouyinParser(BaseParser):
             author=author,
             contents=contents,
             send_groups=self._gallery_send_groups(
-                contents, video_id, slides_data.desc, slides_data.name, kind="note"
+                contents,
+                video_id,
+                slides_data.desc,
+                slides_data.name,
+                kind="note",
+                cover=self._first_image_url(slides_data.images),
             ),
             timestamp=slides_data.create_time,
         )

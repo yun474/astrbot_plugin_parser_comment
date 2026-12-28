@@ -3,22 +3,15 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
-import json
-from datetime import datetime
-from time import monotonic
 from urllib.parse import parse_qs, urlparse
 
 from astrbot.api import logger
 
-from ...comment_utils import CommentImageCache, download_comment_assets
+from ...comment_card import MAX_REPLIES, CommentCardService, make_comment
 from ...data import DynamicContent, ImageContent, SendGroup
-from ...exception import DownloadLimitException
-from ...html_render import image_data_uri
-from ...utils import stable_url
 
 
-class DouyinCommentService:
+class DouyinCommentService(CommentCardService):
     API_PATH = "/aweme/v1/web/comment/list/"
     MAX_PAGES = 3
     # 使用网页已经生成的设备参数；fetch 必须传字符串，才能经过网站 SDK 签名。
@@ -36,19 +29,23 @@ class DouyinCommentService:
     }"""
 
     def __init__(self, parser):
-        self.parser = parser
-        cfg = parser.mycfg
-        self.enabled = cfg.comment_render_enable is not False
-        self.limit = max(
-            0, min(20, 9 if cfg.comment_limit is None else int(cfg.comment_limit))
-        )
-        self.show_replies = cfg.comment_show_replies is not False
-        self.merge = bool(cfg.comment_merge_with_video)
+        super().__init__(parser)
+        self.merge = bool(parser.mycfg.comment_merge_with_video)
         self._lock = asyncio.Semaphore(2)
-        self.image_cache = CommentImageCache()
+
+    @property
+    def asset_headers(self) -> dict[str, str]:
+        return {"Referer": "https://www.douyin.com/"}
 
     def build_send_groups(
-        self, contents, vid: str, title: str, author: str, *, kind: str = "video"
+        self,
+        contents,
+        vid: str,
+        title: str,
+        author: str,
+        *,
+        kind: str = "video",
+        cover: str | None = None,
     ):
         preserve_order = any(isinstance(c, DynamicContent) for c in contents)
         if not self.enabled or not self.limit:
@@ -57,11 +54,12 @@ class DouyinCommentService:
                 if preserve_order
                 else []
             )
-        task = asyncio.create_task(
-            self._build_image(vid, title, author, kind=kind),
-            name=f"douyin_comments_{vid}",
-        )
-        task.add_done_callback(lambda t: t.cancelled() or t.exception())
+
+        async def fetch():
+            async with self._lock:
+                return await self._fetch_comments(vid, kind=kind)
+
+        task = self.start(vid, title=title, author=author, cover=cover, fetch=fetch)
         comments = [ImageContent(task)]
         if self.merge:
             return [
@@ -200,142 +198,26 @@ class DouyinCommentService:
         ]
         if emoji := self._image_url((item.get("sticker") or {}).get("static_url")):
             pictures.append(emoji)
-        message = str(item.get("text") or "").strip()
-        if not message and not pictures:
-            return None
         user = item.get("user") or {}
         replies = []
         if self.show_replies and not nested:
             replies = [
                 reply
-                for raw in (item.get("reply_comment") or [])[:3]
+                for raw in (item.get("reply_comment") or [])[:MAX_REPLIES]
                 if (reply := self._parse_comment(raw, nested=True))
             ]
-        return {
-            "id": str(item["cid"]),
-            "name": str(user.get("nickname") or "抖音用户"),
-            "message": message[:500] + ("…" if len(message) > 500 else ""),
-            "avatar_url": self._image_url(user.get("avatar_thumb")),
-            "picture_urls": pictures,
-            "likes": int(item.get("digg_count") or 0),
-            "time": int(item.get("create_time") or 0),
-            "location": str(item.get("ip_label") or ""),
-            "author": item.get("label_text") == "作者",
-            "liked": bool(item.get("is_author_digged")),
-            "pinned": bool(item.get("stick_position")),
-            "reply_count": int(item.get("reply_comment_total") or 0),
-            "replies": replies,
-        }
-
-    @classmethod
-    def _seed_comment(cls, comment: dict) -> dict:
-        """图片链接每次都带新的签名参数, 去掉后再参与摘要, 否则缓存永远不命中"""
-        return {
-            **comment,
-            "avatar_url": stable_url(comment["avatar_url"]),
-            "picture_urls": [stable_url(u) for u in comment["picture_urls"]],
-            "replies": [cls._seed_comment(r) for r in comment["replies"]],
-        }
-
-    async def _attach_assets(self, comments):
-        async def download(url):
-            if not url:
-                return None
-            try:
-                path = await self.parser.downloader.download_img(
-                    url,
-                    headers={"Referer": "https://www.douyin.com/"},
-                    proxy=self.parser.proxy,
-                )
-                return await asyncio.to_thread(image_data_uri, path)
-            except Exception:  # noqa: BLE001 - 单张图片失败不影响评论文字
-                return None
-
-        all_comments = [c for root in comments for c in [root, *root["replies"]]]
-        assets = await download_comment_assets(
-            [
-                url
-                for c in all_comments
-                for url in [c["avatar_url"], *c["picture_urls"]]
-            ],
-            download,
+        return make_comment(
+            item["cid"],
+            user.get("nickname") or "抖音用户",
+            item.get("text"),
+            avatar=self._image_url(user.get("avatar_thumb")),
+            pictures=pictures,
+            likes=item.get("digg_count"),
+            time=item.get("create_time"),
+            location=item.get("ip_label"),
+            author=item.get("label_text") == "作者",
+            liked=item.get("is_author_digged"),
+            pinned=item.get("stick_position"),
+            reply_count=item.get("reply_comment_total"),
+            replies=replies,
         )
-        for comment in all_comments:
-            comment["avatar"] = assets.get(comment["avatar_url"])
-            comment["pictures"] = [
-                uri for url in comment["picture_urls"] if (uri := assets.get(url))
-            ]
-            comment["date"] = (
-                datetime.fromtimestamp(
-                    comment["time"], self.parser.cfg.timezone
-                ).strftime("%Y-%m-%d")
-                if comment["time"]
-                else ""
-            )
-
-    async def _build_image(
-        self, vid: str, title: str, author: str, *, kind: str = "video"
-    ):
-        try:
-            return await self.image_cache.get(
-                (vid, kind, title, author, self.limit, self.show_replies),
-                lambda: self._render_image(vid, title, author, kind=kind),
-            )
-        except DownloadLimitException:
-            raise
-        except Exception as e:
-            logger.warning(
-                f"[抖音评论] 跳过评论区 ({type(e).__name__}): {str(e)[:200]}"
-            )
-            raise DownloadLimitException("抖音评论区暂不可用") from e
-
-    async def _render_image(self, vid, title, author, *, kind):
-        started = monotonic()
-        stage = "获取评论"
-        try:
-            async with self._lock:
-                comments, total = await self._fetch_comments(vid, kind=kind)
-            fetched = monotonic()
-            if not comments:
-                raise DownloadLimitException("抖音评论区为空或不可见")
-            seed = json.dumps(
-                [
-                    2,
-                    title,
-                    author,
-                    total,
-                    self.show_replies,
-                    [self._seed_comment(c) for c in comments],
-                ],
-                ensure_ascii=False,
-                sort_keys=True,
-            )
-            digest = hashlib.sha256(seed.encode()).hexdigest()[:16]
-            path = self.parser.cfg.cache_dir / f"douyin_comments_{vid}_{digest}.jpg"
-            if self.image_cache.is_cached(path):
-                return path
-            stage = "下载配图"
-            await self._attach_assets(comments)
-            attached = monotonic()
-            stage = "截图"
-            result = await self.parser.html_renderer.render(
-                "douyin_comments.html",
-                {
-                    "width": 720,
-                    "title": title,
-                    "author": author,
-                    "total": total,
-                    "comments": comments,
-                    "show_replies": self.show_replies,
-                },
-                path,
-            )
-            logger.debug(
-                f"[抖音评论] {vid} 获取 {fetched - started:.2f}s / "
-                f"配图 {attached - fetched:.2f}s / 截图 {monotonic() - attached:.2f}s"
-            )
-            return result
-        finally:
-            logger.debug(
-                f"[抖音评论] {vid} 结束于{stage}，耗时 {monotonic() - started:.2f}s"
-            )

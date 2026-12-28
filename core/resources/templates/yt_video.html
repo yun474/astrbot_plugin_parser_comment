@@ -37,6 +37,7 @@
 .pill .icon { width: 20px; height: 20px; stroke-width: 1.7; }
 .pill .down { transform: rotate(180deg); }
 .pill .sep { width: 1px; height: 22px; margin: 0 4px; background: #CCC; }
+.trans { margin-top: 6px; font-size: 15px; line-height: 1.5; color: var(--text2); white-space: pre-wrap; overflow-wrap: anywhere; }
 .desc-box { margin-top: 14px; padding: 12px 14px; border-radius: 12px; background: var(--bg2); font-size: 14px; line-height: 20px; }
 .desc-box .meta { font-weight: 600; display: flex; gap: 10px; }
 .desc-box .desc {
@@ -57,6 +58,7 @@
   </div>
   <div class="body">
     <div class="title">{{ title }}</div>
+    {% if title_translation %}<div class="trans">{{ title_translation }}</div>{% endif %}
     <div class="row">
       {% if avatar %}<img class="avatar" src="{{ avatar }}">{% else %}<div class="avatar-fallback">{{ channel[:1] }}</div>{% endif %}
       <div class="channel">
@@ -72,6 +74,7 @@
     <div class="desc-box">
       <div class="meta"><span>{{ views }}</span><span>{{ date }}</span></div>
       {% if desc %}<div class="desc">{{ desc }}</div>{% endif %}
+      {% if desc_translation %}<div class="trans">{{ desc_translation }}</div>{% endif %}
     </div>
   </div>
   <div class="foot">

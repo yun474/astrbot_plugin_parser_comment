@@ -8,8 +8,9 @@ from msgspec import convert
 
 from ...config import PluginConfig
 from ...cookie import CookieJar
-from ...data import SendGroup
+from ...data import ImageContent, SendGroup
 from ...download import Downloader
+from ...live_photo import GalleryItem, build_gallery
 from ..base import BaseParser, ParseException, Platform, handle
 from .card import XHSCardRenderer
 from .model import NotePage
@@ -66,9 +67,9 @@ class XHSParser(BaseParser):
         if not (data.get("data") or {}).get("noteData"):
             raise ParseException("小红书笔记不存在、已删除或分享链接已失效")
         page = convert(data["data"], type=NotePage)
-        return self._build_result(page)
+        return await self._build_result(page)
 
-    def _build_result(self, page: NotePage):
+    async def _build_result(self, page: NotePage):
         note = page.noteData
         comments = page.commentData.comments if self.comment_enable else []
         author = self.create_author(note.user.nickName, note.user.avatar)
@@ -92,18 +93,26 @@ class XHSParser(BaseParser):
                     SendGroup(contents=[card], force_merge=True, render_card=False)
                 )
         else:
-            contents = self.create_image_contents(note.image_urls)
+            contents = await build_gallery(
+                self,
+                [
+                    GalleryItem(url, image.live_urls or None, image.width, image.height)
+                    for image in note.imageList
+                    if (url := image.original_url)
+                ],
+            )
             # 首图的下载任务图集和卡片共用, 同一张图不下两遍
             card = self.card.build(
                 page,
                 comments,
                 author,
                 show_note=True,
-                cover=contents[0].path_task if contents else None,
+                cover=self._cover_task(contents, note.image_urls),
             )
             send_groups = [
                 SendGroup(contents=[card], force_merge=False, render_card=False),
-                SendGroup(contents=contents),
+                # 卡片已经单独发了, 合成的视频不再触发默认卡片
+                SendGroup(contents=contents, render_card=False, preserve_order=True),
             ]
 
         return self.result(
@@ -114,6 +123,13 @@ class XHSParser(BaseParser):
             send_groups=send_groups,
             timestamp=note.time // 1000,
         )
+
+    def _cover_task(self, contents: list, image_urls: list[str]):
+        """卡片头图: 图集首图是静态图时共用它的下载任务, 是实况时单独取静态图"""
+        if contents and isinstance(contents[0], ImageContent):
+            return contents[0].path_task
+        images = self.create_image_contents(image_urls[:1])
+        return images[0].path_task if images else None
 
     def _extract_initial_state(self, html: str) -> dict[str, Any]:
         matched = re.search(r"window\.__INITIAL_STATE__=(.*?)</script>", html)

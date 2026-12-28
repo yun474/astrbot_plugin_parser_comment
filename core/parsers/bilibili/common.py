@@ -6,6 +6,14 @@ from pathlib import Path
 
 from msgspec import Struct
 
+from ...utils import fmt_count as fmt_count
+
+LANG_PREFIX = r"(?:/[a-z]{2}(?:-[A-Za-z]+)?)?"
+"""域名后可选的语言路径, 如 /zh-Hans"""
+
+PAGE_QUERY = r"(?:/?\?(?:[^\s#]*?&)?p=(?P<page_num>\d{1,3})(?!\d))?"
+"""视频链接里的分 P 参数, 允许前面有尾斜杠和其他查询参数"""
+
 OFFICIAL_CARD_PATTERN = r"(?ms)^\[卡片消息\](?=.*^source[:：]\s*哔哩哔哩\s*$).*?^title[:：]\s*(?P<title>.+?)\s*$"
 """官 Bot 收到的 B站小程序分享卡片: 平台把它转成 "[卡片消息] 小程序 / 摘要 / preview /
 source: 哔哩哔哩 / source_logo / title" 这样的多行文本, 没有链接, 只能靠标题去搜"""
@@ -41,17 +49,6 @@ def pick_video_by_title(title: str, results: list[dict]) -> str | None:
     if len(candidates) > 1:
         raise ValueError("找到多个同名视频，无法确定原视频，请发送 B站链接或 BV 号")
     return next(iter(candidates), None)
-
-
-def fmt_count(value: int) -> str:
-    """B站风格的计数: 1234 / 1.2万 / 1.1亿"""
-    if value >= 100_000_000:
-        text = f"{value / 100_000_000:.1f}亿"
-    elif value >= 10_000:
-        text = f"{value / 10_000:.1f}万"
-    else:
-        return str(value)
-    return text.replace(".0", "")
 
 
 def fmt_duration(seconds: int) -> str:

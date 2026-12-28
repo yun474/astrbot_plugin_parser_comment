@@ -35,6 +35,7 @@ def comment_module(monkeypatch: pytest.MonkeyPatch):
     data_module.ImageContent = type("ImageContent", (), {})
 
     exception_module = types.ModuleType("core.exception")
+    exception_module.ParseException = type("ParseException", (Exception,), {})
     exception_module.DownloadLimitException = type(
         "DownloadLimitException",
         (Exception,),

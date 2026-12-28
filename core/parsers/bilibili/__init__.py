@@ -10,8 +10,9 @@ from msgspec import convert
 from astrbot.api import logger
 
 from ...config import PluginConfig
-from ...data import ImageContent, MediaContent, Platform, SendGroup
+from ...data import ImageContent, MediaContent, Platform, SendGroup, TextContent
 from ...exception import DownloadException, DurationLimitException
+from ...live_photo import GalleryItem, build_gallery
 from ..base import (
     BaseParser,
     Downloader,
@@ -20,7 +21,7 @@ from ..base import (
 )
 from .comment_renderer import BiliCommentRenderer
 from .comment_service import BiliCommentService
-from .common import OFFICIAL_CARD_PATTERN
+from .common import LANG_PREFIX, OFFICIAL_CARD_PATTERN, PAGE_QUERY
 from .login import BilibiliLogin
 from .mirror import order_stream_urls, stream_headers, stream_urls_from_item
 from .poster import BiliPosterRenderer
@@ -100,7 +101,7 @@ class BilibiliParser(BaseParser):
     @handle("BV", r"^(?P<bvid>BV[0-9a-zA-Z]{10})(?:\s)?(?P<page_num>\d{1,3})?$")
     @handle(
         "/BV",
-        r"bilibili\.com(?:/video)?/(?P<bvid>BV[0-9a-zA-Z]{10})(?:\?p=(?P<page_num>\d{1,3}))?",
+        rf"bilibili\.com{LANG_PREFIX}(?:/video)?/(?P<bvid>BV[0-9a-zA-Z]{{10}}){PAGE_QUERY}",
     )
     async def _parse_bv(self, searched: Match[str]):
         """解析视频信息"""
@@ -135,7 +136,7 @@ class BilibiliParser(BaseParser):
     @handle("av", r"^av(?P<avid>\d{6,})(?:\s)?(?P<page_num>\d{1,3})?$")
     @handle(
         "/av",
-        r"bilibili\.com(?:/video)?/av(?P<avid>\d{6,})(?:\?p=(?P<page_num>\d{1,3}))?",
+        rf"bilibili\.com{LANG_PREFIX}(?:/video)?/av(?P<avid>\d{{6,}}){PAGE_QUERY}",
     )
     async def _parse_av(self, searched: Match[str]):
         """解析视频信息"""
@@ -176,6 +177,16 @@ class BilibiliParser(BaseParser):
     async def _parse_space(self, searched: Match[str]):
         """解析个人空间"""
         return await self.parse_space(int(searched.group("mid")))
+
+    @handle(
+        "/bangumi/",
+        r"bilibili\.com/bangumi/(?:play|media)/(?P<kind>ep|ss|md)(?P<number>\d+)",
+    )
+    async def _parse_bangumi(self, searched: Match[str]):
+        """解析番剧、影视信息"""
+        from .bangumi import parse_bangumi
+
+        return await parse_bangumi(self, searched["kind"], searched["number"])
 
     @handle("/read/", r"bilibili\.com/read/cv(?P<read_id>\d+)")
     async def _parse_read(self, searched: Match[str]):
@@ -350,24 +361,42 @@ class BilibiliParser(BaseParser):
 
         dynamic_ = Dynamic(dynamic_id, await self.login.credential)
 
-        dynamic_info = convert(await dynamic_.get_info(), DynamicData).item
+        # 接口的 pub_ts 有时是字符串，宽松模式会转成整数
+        dynamic_info = convert(
+            await dynamic_.get_info(), DynamicData, strict=False
+        ).item
         author = self.create_author(dynamic_info.name, dynamic_info.avatar)
 
-        # 下载图片
-        contents: list[MediaContent] = []
-        for image_url in dynamic_info.image_urls:
-            img_task = self.downloader.download_img(
-                image_url, headers=self.headers, proxy=self.proxy
-            )
-            contents.append(ImageContent(img_task))
+        contents = await build_gallery(self, dynamic_info.gallery)
 
-        return self.result(
+        result = self.result(
             title=dynamic_info.title,
             text=dynamic_info.text,
             timestamp=dynamic_info.timestamp,
             author=author,
             contents=contents,
         )
+        return self._with_comments(
+            result, dynamic_info.basic, next(iter(dynamic_info.image_urls), None)
+        )
+
+    def _with_comments(self, result, basic: dict | None, cover: str | None):
+        """给动态、图文、专栏附上评论区; basic 里带着评论区的编号和类型"""
+        basic = basic or {}
+        oid, type_ = basic.get("comment_id_str"), basic.get("comment_type")
+        if oid and type_:
+            images = self.comment_service.build_comment_image_content(
+                int(oid),
+                int(type_),
+                video_title=(result.title or result.text or "动态")[:80],
+                video_cover=cover,
+                up_name=result.author.name if result.author else "",
+            )
+            if images:
+                result.extra_groups.append(
+                    SendGroup(contents=images, force_merge=True, render_card=False)
+                )
+        return result
 
     async def parse_opus(self, opus_id: int):
         """解析图文动态信息
@@ -400,15 +429,29 @@ class BilibiliParser(BaseParser):
         opus_info = await bili_opus.get_info()
         if not isinstance(opus_info, dict):
             raise ParseException("获取图文动态信息失败")
-        # 转换为结构体
-        opus_data = convert(opus_info, OpusItem)
+        # 转换为结构体，pub_ts 有时是字符串，宽松模式会转成整数
+        opus_data = convert(opus_info, OpusItem, strict=False)
         logger.debug(f"opus_data: {opus_data}")
         author = self.create_author(*opus_data.name_avatar)
         # 按顺序处理图文内容（参考 parse_read 的逻辑）
         contents: list[MediaContent] = []
         current_text = ""
-        for node in opus_data.gen_text_img():
+        cover_url = None
+        nodes = list(opus_data.gen_text_img())
+        images = [n for n in nodes if isinstance(n, ImageNode)]
+        if (
+            any(n.live_url for n in images)
+            and self.mycfg.live_photo_enable is not False
+        ):
+            # 带实况的图文: 图片走实况图集, 文字集中作为正文
+            contents = await build_gallery(
+                self, [GalleryItem(n.url, n.live_url or None) for n in images]
+            )
+            cover_url = images[0].url
+            nodes = [n for n in nodes if isinstance(n, TextNode)]
+        for node in nodes:
             if isinstance(node, ImageNode):
+                cover_url = cover_url or node.url
                 contents.append(
                     self.create_graphics_content(
                         node.url, current_text.strip(), node.alt
@@ -417,13 +460,15 @@ class BilibiliParser(BaseParser):
                 current_text = ""
             elif isinstance(node, TextNode):
                 current_text += node.text
-        return self.result(
+        result = self.result(
             title=opus_data.title,
             author=author,
             timestamp=opus_data.timestamp,
             contents=contents,
             text=current_text.strip(),
         )
+        basic = (opus_info.get("item") or {}).get("basic")
+        return self._with_comments(result, basic, cover_url)
 
     async def parse_live(self, room_id: int):
         """解析直播信息
@@ -442,7 +487,11 @@ class BilibiliParser(BaseParser):
         info_dict = await room.get_room_info()
 
         room_data = convert(info_dict, RoomData)
-        contents: list[MediaContent] = []
+        detail = room_data.detail(self.cfg.timezone)
+        # 有图片时发送端不再发 text, 状态和人气要作为一项内容排在图片前面
+        contents: list[MediaContent] = [
+            TextContent(f"{room_data.title}\n主播: {room_data.name}\n{detail}")
+        ]
         # 下载封面
         if cover := room_data.cover:
             cover_task = self.downloader.download_img(
@@ -463,8 +512,9 @@ class BilibiliParser(BaseParser):
         return self.result(
             url=url,
             title=room_data.title,
-            text=room_data.detail(self.cfg.timezone),
+            text=detail,
             contents=contents,
+            send_groups=[SendGroup(contents, render_card=False, preserve_order=True)],
             author=author,
         )
 
@@ -620,9 +670,7 @@ class BilibiliParser(BaseParser):
             if not isinstance(audio_stream, AudioStreamDownloadURL):
                 return v_urls, None
             logger.debug(f"音频流质量: {audio_stream.audio_quality.name}")
-            return v_urls, order_stream_urls(
-                audio_stream.url, audio_stream.backup_url
-            )
+            return v_urls, order_stream_urls(audio_stream.url, audio_stream.backup_url)
         except Exception as e:
             logger.warning(f"[Bilibili] 官方流选择失败，尝试手动兜底: {e}")
             return self._extract_download_urls_fallback(download_url_data)

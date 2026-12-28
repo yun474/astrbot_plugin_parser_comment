@@ -7,11 +7,13 @@ from typing import ClassVar
 import msgspec
 from aiohttp import ClientError
 
+from ...comment_card import CommentCardService
 from ...config import PluginConfig
 from ...data import MediaContent, ParseResult, Platform, SendGroup
 from ...download import Downloader
 from ...exception import ParseException
 from ..base import BaseParser, handle
+from ..comments import twitter as twitter_comments
 from .card import TweetCardRenderer
 from .model import Media, Response, Tweet
 
@@ -28,6 +30,7 @@ class TwitterParser(BaseParser):
     def __init__(self, config: PluginConfig, downloader: Downloader):
         super().__init__(config, downloader)
         self.mycfg = config.parser.twitter
+        self.comment_service = CommentCardService(self)
         self.card = (
             TweetCardRenderer(self)
             if self.mycfg.poster_render_enable is not False
@@ -59,7 +62,11 @@ class TwitterParser(BaseParser):
             raise ParseException(
                 self.ERRORS.get(data.message, f"推文获取失败: {data.message}")
             )
-        return self._build_result(data.tweet)
+        result = self._build_result(data.tweet)
+        tweet_id = searched["id"]
+        return self.comment_service.attach(
+            result, tweet_id, lambda: twitter_comments.fetch(self, tweet_id)
+        )
 
     def _build_result(self, tweet: Tweet) -> ParseResult:
         contents: list[MediaContent] = []

@@ -1,8 +1,19 @@
 # debounce.py
 
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
 
 from .config import PluginConfig
+
+
+@dataclass(slots=True)
+class DebounceAttempt:
+    """一次解析的防抖记录，succeeded 保持 False 时离开作用域即撤销"""
+
+    succeeded: bool = False
+    resource_id: str | None = None
 
 
 class Debouncer:
@@ -46,3 +57,16 @@ class Debouncer:
     def hit_resource(self, session: str, resource_id: str) -> bool:
         """基于资源 ID 的防抖"""
         return self._hit(session, f"res:{resource_id}")
+
+    @contextmanager
+    def attempt(self, session: str, link: str) -> Iterator[DebounceAttempt]:
+        """解析期间保留防抖记录挡住重复请求，失败后撤销，让用户可以马上重试"""
+        attempt = DebounceAttempt()
+        try:
+            yield attempt
+        finally:
+            if not attempt.succeeded:
+                bucket = self._cache.get(session, {})
+                bucket.pop(f"link:{link}", None)
+                if attempt.resource_id:
+                    bucket.pop(f"res:{attempt.resource_id}", None)

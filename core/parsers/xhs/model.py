@@ -5,21 +5,13 @@ from __future__ import annotations
 from msgspec import Struct, field
 
 
-class Image(Struct):
-    fileId: str = ""
-    url: str = ""
-
-    @property
-    def original_url(self) -> str:
-        # 分享页给的 h5_1080jpg 带水印, 按 fileId 取原图没有
-        if self.fileId:
-            return f"https://sns-na-i1.xhscdn.com/{self.fileId}?imageView2/2/format/jpg"
-        return self.url
-
-
 class Stream(Struct):
     masterUrl: str
     backupUrls: list[str] = []
+
+    @property
+    def urls(self) -> list[str]:
+        return [self.masterUrl, *self.backupUrls]
 
 
 class Streams(Struct):
@@ -27,6 +19,32 @@ class Streams(Struct):
     h265: list[Stream] = []
     av1: list[Stream] = []
     h266: list[Stream] = []
+
+
+class Image(Struct):
+    fileId: str = ""
+    url: str = ""
+    width: int = 0
+    height: int = 0
+    livePhoto: bool | None = None
+    stream: Streams | None = None
+
+    @property
+    def live_urls(self) -> list[str]:
+        """实况片段的主链 + 备用线路, 普通图片返回空列表"""
+        if not self.livePhoto or self.stream is None:
+            return []
+        for streams in (self.stream.h264, self.stream.h265, self.stream.av1):
+            if streams:
+                return streams[0].urls
+        return []
+
+    @property
+    def original_url(self) -> str:
+        # 分享页给的 h5_1080jpg 带水印, 按 fileId 取原图没有
+        if self.fileId:
+            return f"https://sns-na-i1.xhscdn.com/{self.fileId}?imageView2/2/format/jpg"
+        return self.url
 
 
 class VideoMeta(Struct):
@@ -47,7 +65,7 @@ class Video(Struct):
         stream = self.media.stream
         for streams in (stream.h265, stream.h264, stream.av1, stream.h266):
             if streams:
-                return [streams[0].masterUrl, *streams[0].backupUrls]
+                return streams[0].urls
         return []
 
     @property

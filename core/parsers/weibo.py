@@ -8,11 +8,15 @@ from aiohttp import ClientError
 from bs4 import BeautifulSoup, Tag
 from msgspec import Struct
 
+from ..comment_card import CommentCardService
 from ..config import PluginConfig
 from ..cookie import CookieJar
 from ..data import MediaContent
 from ..download import Downloader
+from ..live_photo import GalleryItem, build_gallery
 from .base import BaseParser, ParseException, Platform, handle
+from .comments import weibo as weibo_comments
+from .weibo_web import WeiboWebClient
 
 
 class WeiBoParser(BaseParser):
@@ -34,6 +38,9 @@ class WeiBoParser(BaseParser):
         self.cookiejar = CookieJar(config, self.mycfg, domain="weibo.com")
         if self.cookiejar.cookies_str:
             self.headers["cookie"] = self.cookiejar.cookies_str
+        # 评论、搜索用的手机网页接口客户端
+        self.web = WeiboWebClient(self)
+        self.comment_service = CommentCardService(self)
 
     # https://weibo.com/tv/show/1034:5007449447661594?mid=5007452630158934
     @handle("weibo.com/tv", r"weibo\.com/tv/show/\d{4}:\d+\?mid=(?P<mid>\d+)")
@@ -260,12 +267,19 @@ class WeiBoParser(BaseParser):
                     f"获取数据失败 content-type is not application/json (got: {ctype})"
                 )
 
-        # 用 bytes 更稳，避免编码歧义
-        weibo_data = msgspec.json.decode(await resp.read(), type=WeiboResponse).data
+            # 用 bytes 更稳，避免编码歧义；连接释放后就读不到响应体了，必须在这里读
+            body = await resp.read()
 
-        return self.build_weibo_data(weibo_data)
+        weibo_data = msgspec.json.decode(body, type=WeiboResponse).data
 
-    def build_weibo_data(self, data: "WeiboData"):
+        result = await self.build_weibo_data(weibo_data)
+        if mid := weibo_data.id:
+            self.comment_service.attach(
+                result, mid, lambda: weibo_comments.fetch(self, mid)
+            )
+        return result
+
+    async def build_weibo_data(self, data: "WeiboData"):
         contents = []
 
         # 添加视频内容
@@ -279,14 +293,16 @@ class WeiBoParser(BaseParser):
             )
 
         # 添加图片内容
-        if image_urls := data.image_urls:
-            contents.extend(self.create_image_contents(image_urls))
+        if data.pics:
+            contents.extend(
+                await build_gallery(self, [pic.gallery_item for pic in data.pics])
+            )
 
         # 构建作者
         author = self.create_author(data.display_name, data.user.profile_image_url)
         repost = None
         if data.retweeted_status:
-            repost = self.build_weibo_data(data.retweeted_status)
+            repost = await self.build_weibo_data(data.retweeted_status)
 
         return self.result(
             title=data.title,
@@ -333,13 +349,33 @@ class WeiBoParser(BaseParser):
         return "".join(result)  # 将结果数组连接成字符串
 
 
+class Geo(Struct):
+    # 尺寸有时是数字, 有时是字符串
+    width: int | str = 0
+    height: int | str = 0
+
+
 class LargeInPic(Struct):
     url: str
+    geo: Geo | None = None
 
 
 class Pic(Struct):
     url: str
     large: LargeInPic
+    type: str | None = None
+    videoSrc: str | None = None
+    """实况片段, 动图 (gifvideos) 也带这个字段但静态链接本身就会动"""
+
+    @property
+    def gallery_item(self) -> GalleryItem:
+        geo = self.large.geo or Geo()
+        return GalleryItem(
+            self.large.url,
+            self.videoSrc if self.type == "livephoto" else None,
+            int(geo.width or 0),
+            int(geo.height or 0),
+        )
 
 
 class Urls(Struct):
@@ -379,6 +415,8 @@ class WeiboData(Struct):
     created_at: str
     """发布时间 格式: `Thu Oct 02 14:39:33 +0800 2025`"""
 
+    id: str = ""
+    """数字 ID, 评论接口用"""
     status_title: str | None = None
     pics: list[Pic] | None = None
     page_info: PageInfo | None = None
@@ -413,12 +451,6 @@ class WeiboData(Struct):
         if self.page_info and self.page_info.urls:
             return self.page_info.urls.get_video_url()
         return None
-
-    @property
-    def image_urls(self) -> list[str]:
-        if self.pics:
-            return [x.large.url for x in self.pics]
-        return []
 
     @property
     def url(self) -> str:

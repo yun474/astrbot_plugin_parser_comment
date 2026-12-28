@@ -1,11 +1,13 @@
 import hashlib
 import re
+from asyncio import TimeoutError
 from random import choice
 from time import time
 from typing import Any, ClassVar
 from urllib.parse import parse_qs, urlparse
 
 from aiohttp import ClientError
+from astrbot.api import logger
 
 from ..config import PluginConfig
 from ..data import MediaContent
@@ -83,6 +85,20 @@ class ShipinhaoParser(BaseParser):
         feed = await self._get_feed_info(export_id, token)
         return self._build_result(feed, share_url, export_id)
 
+    async def _resolve_short_url(self, url: str) -> str:
+        """短链先跳转成 finder-preview 长链，元宝对短链偶尔返回空 eid；失败时仍用短链"""
+        if "weixin.qq.com/sph/" not in url:
+            return url
+        try:
+            async with self.session.get(
+                url, headers=self.headers, allow_redirects=False
+            ) as resp:
+                location = resp.headers.get("Location", "")
+        except (ClientError, TimeoutError) as e:
+            logger.debug(f"视频号短链跳转失败, 直接使用短链: {e!r}")
+            return url
+        return location if location.startswith("https://") else url
+
     # ---------------- Step 1: 元宝换取 token + eid ----------------
 
     async def _parse_share_url(self, share_url: str) -> tuple[str, str]:
@@ -92,7 +108,8 @@ class ShipinhaoParser(BaseParser):
                 "登录 yuanbao.tencent.com 后复制 Cookie 填入插件配置的视频号解析器中。"
             )
 
-        payload = {"type": "video_channel_url", "url": share_url, "scene": 1}
+        target_url = await self._resolve_short_url(share_url)
+        payload = {"type": "video_channel_url", "url": target_url, "scene": 1}
         headers = {**self.yb_headers, "cookie": self.yuanbao_cookie}
 
         async with self.session.post(

@@ -5,11 +5,14 @@ from typing import ClassVar, TypeAlias
 import msgspec
 from msgspec import Struct, field
 
+from ..comment_card import CommentCardService
 from ..config import PluginConfig
 from ..cookie import CookieJar
 from ..data import Platform
 from ..download import Downloader
+from ..live_photo import GalleryItem, build_gallery
 from .base import BaseParser, ParseException, handle
+from .comments import kuaishou as kuaishou_comments
 
 
 class KuaiShouParser(BaseParser):
@@ -25,6 +28,7 @@ class KuaiShouParser(BaseParser):
         self.cookiejar = CookieJar(config, self.mycfg, domain="kuaishou.com")
         if self.cookiejar.cookies_str:
             self.ios_headers["cookie"] = self.cookiejar.cookies_str
+        self.comment_service = CommentCardService(self)
 
     # https://v.kuaishou.com/2yAnzeZ
     @handle("v.kuaishou", r"v\.kuaishou\.com/[A-Za-z\d._?%&+\-=/#]+")
@@ -60,29 +64,36 @@ class KuaiShouParser(BaseParser):
             (d.photo for d in init_state.values() if d.photo is not None), None
         )
         if photo is None:
-            raise ParseException("window.init_state don't contains videos or pics")
+            raise ParseException("作品不存在、已删除，或需要登录才能查看")
 
-        # 简洁的构建方式
+        url_id = re.search(r"/(?:photo|short-video)/(\w+)", real_url)
+        photo_id = photo.photo_id or (url_id[1] if url_id else "")
         contents = []
 
         # 添加视频内容
         if video_url := photo.video_url:
             # CDN 线路随机挑, 直链每次都不一样, 按作品 ID 命名才能复用缓存
-            photo_id = re.search(r"/(?:photo|short-video)/(\w+)", real_url)
             contents.append(
                 self.create_video_content(
                     video_url,
                     photo.cover_url,
                     photo.duration,
                     headers=self.ios_headers,
-                    video_name=f"kuaishou_{photo_id[1]}.mp4" if photo_id else None,
+                    video_name=f"kuaishou_{photo_id}.mp4" if photo_id else None,
                 )
             )
 
         # 添加图片内容
         if img_urls := photo.img_urls:
+            atlas = photo.ext_params.atlas
             contents.extend(
-                self.create_image_contents(img_urls, headers=self.ios_headers)
+                await build_gallery(
+                    self,
+                    [GalleryItem(url) for url in img_urls],
+                    music_url=atlas.music_url,
+                    merge_stills=bool(self.mycfg.gallery_merge_video),
+                    headers=self.ios_headers,
+                )
             )
 
         # 构建作者
@@ -90,12 +101,17 @@ class KuaiShouParser(BaseParser):
             photo.name, photo.head_url, headers=self.ios_headers
         )
 
-        return self.result(
+        result = self.result(
             title=photo.caption,
             author=author,
             contents=contents,
             timestamp=photo.timestamp // 1000,
         )
+        if photo_id:
+            self.comment_service.attach(
+                result, photo_id, lambda: kuaishou_comments.fetch(self, photo_id)
+            )
+        return result
 
 
 class CdnUrl(Struct):
@@ -116,6 +132,10 @@ class Atlas(Struct):
         cdn = choice(self.cdn_list).cdn
         return [f"https://{cdn}/{url}" for url in self.img_route_list]
 
+    @property
+    def music_url(self) -> list[str] | None:
+        return [item.url for item in self.music_cdn_list if item.url] or None
+
 
 class ExtParams(Struct):
     atlas: Atlas = field(default_factory=Atlas)
@@ -126,6 +146,7 @@ class Photo(Struct):
     caption: str
     timestamp: int
     duration: int = 0
+    photo_id: str = field(default="", name="photoId")
     user_name: str = field(default="未知用户", name="userName")
     head_url: str | None = field(default=None, name="headUrl")
     cover_urls: list[CdnUrl] = field(name="coverUrls", default_factory=list)

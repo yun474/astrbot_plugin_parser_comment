@@ -12,12 +12,14 @@ from ...data import ImageContent
 from ...download import VideoInfo
 from ...exception import DownloadLimitException
 from ...html_render import image_data_uri
+from ...translate import translate
 from ..bilibili.common import fmt_count, fmt_duration, settle_path
 
 
 class YouTubeCardRenderer:
     WIDTH = 720
     TEMPLATE = "yt_video.html"
+    DESC_TRANSLATE_CHARS = 600
 
     def __init__(self, parser):
         self.parser = parser
@@ -34,12 +36,17 @@ class YouTubeCardRenderer:
 
     async def _render(self, info: VideoInfo, avatar, cover) -> Path:
         try:
-            avatar_path, cover_path = await asyncio.gather(
-                settle_path(avatar), settle_path(cover)
+            desc = info.description.strip()
+            avatar_path, cover_path, translated = await asyncio.gather(
+                settle_path(avatar),
+                settle_path(cover),
+                # 卡片只展示简介开头, 后面多半是频道链接, 不必整段翻
+                translate([info.title, desc[: self.DESC_TRANSLATE_CHARS]]),
             )
             context = await asyncio.to_thread(
                 self._context, info, avatar_path, cover_path
             )
+            context["title_translation"], context["desc_translation"] = translated
             return await self.parser.html_renderer.render_cached(
                 self.TEMPLATE, context, f"yt_video_{info.id or 'card'}"
             )

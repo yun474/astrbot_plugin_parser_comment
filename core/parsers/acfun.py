@@ -2,6 +2,7 @@ import asyncio
 import json
 import re
 import time
+from html import unescape
 from pathlib import Path
 from typing import ClassVar
 
@@ -10,12 +11,15 @@ from aiohttp import ClientError
 
 from astrbot.api import logger
 
+from ..comment_card import CommentCardService
 from ..config import PluginConfig
 from ..cookie import CookieJar
 from ..download import Downloader
 from ..exception import DownloadException, ParseException
 from ..utils import safe_unlink
+from ._post import pick_video
 from .base import BaseParser, Platform, handle
+from .comments import acfun as acfun_comments
 
 
 class AcfunParser(BaseParser):
@@ -29,15 +33,21 @@ class AcfunParser(BaseParser):
         self.cookiejar = CookieJar(config, self.mycfg, domain="acfun.cn")
         if self.cookiejar.cookies_str:
             self.headers["cookie"] = self.cookiejar.cookies_str
+        self.comment_service = CommentCardService(self)
 
     @handle("acfun.cn", r"(?:ac=|/ac)(?P<acid>\d+)")
     async def _parse(self, searched: re.Match[str]):
         acid = int(searched.group("acid"))
         url = f"https://www.acfun.cn/v/ac{acid}"
 
-        m3u8_url, title, description, author, upload_time = await self.parse_video_info(
-            url
-        )
+        (
+            m3u8_url,
+            title,
+            description,
+            author,
+            upload_time,
+            cover_url,
+        ) = await self.parse_video_info(url)
         author = self.create_author(author) if author else None
 
         # 2024-12-1 -> timestamp
@@ -50,22 +60,36 @@ class AcfunParser(BaseParser):
         # 下载视频
         video_task = asyncio.create_task(self.download_video(m3u8_url, acid))
 
-        return self.result(
+        result = self.result(
             title=title,
             text=text,
             author=author,
             timestamp=timestamp,
-            contents=[self.create_video_content(video_task)],
+            contents=[self.create_video_content(video_task, cover_url)],
+        )
+        return self.comment_service.attach(
+            result, acid, lambda: acfun_comments.fetch(self, acid)
         )
 
-    async def parse_video_info(self, url: str) -> tuple[str, str, str, str, str]:
+    @handle(
+        "acfun.cn/communityCircle/moment",
+        r"acfun\.cn/communityCircle/moment/(?P<moment_id>\d+)",
+    )
+    async def _parse_moment(self, searched: re.Match[str]):
+        from .acfun_moment import parse_moment
+
+        return await parse_moment(self, searched.group("moment_id"))
+
+    async def parse_video_info(
+        self, url: str
+    ) -> tuple[str, str, str, str, str, str | None]:
         """解析acfun链接获取详细信息
 
         Args:
             url (str): 链接
 
         Returns:
-            tuple: (m3u8_url, title, description, author, upload_time)
+            tuple: (m3u8_url, title, description, author, upload_time, cover_url)
         """
 
         # 拼接查询参数
@@ -84,17 +108,25 @@ class AcfunParser(BaseParser):
         video_info = json.loads(json_str)
 
         title = video_info.get("title", "")
-        description = video_info.get("description", "")
+        # 简介带 <br/>, 其中的 & 还转义了两层
+        description = re.sub(
+            r"(?:\\r|\s)*<br\s*/?>", "\n", video_info.get("description") or ""
+        )
+        description = unescape(unescape(description))
         author = video_info.get("user", {}).get("name", "")
         upload_time = video_info.get("createTime", "")
 
         ks_play_json = video_info["currentVideoInfo"]["ksPlayJson"]
         ks_play = json.loads(ks_play_json)
         representations = ks_play["adaptationSet"][0]["representation"]
-        # 这里[d['url'] for d in representations]，从 4k ~ 360，此处默认720p
-        m3u8_url = [d["url"] for d in representations][3]
+        # 老视频可能只有三档甚至更少，按分辨率挑而不是按位置取
+        stream = pick_video(representations, self.cfg.max_size)
+        if stream is None:
+            raise ParseException("A站没有返回可用的视频")
+        m3u8_url = stream["url"]
 
-        return m3u8_url, title, description, author, upload_time
+        cover_url = video_info.get("coverUrl") or None
+        return m3u8_url, title, description, author, upload_time, cover_url
 
     async def download_video(self, m3u8s_url: str, acid: int) -> Path:
         """下载acfun视频

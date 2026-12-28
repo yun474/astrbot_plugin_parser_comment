@@ -34,6 +34,8 @@ from .exception import (
     SizeLimitException,
     ZeroSizeException,
 )
+from .gallery_image import stitch_gallery
+from .media_compat import ensure_aac_lc
 from .render import Renderer
 
 
@@ -254,7 +256,7 @@ class MessageSender:
 
         match cont:
             case VideoContent() | DynamicContent():
-                segs.append(self._video_segment(path))
+                segs.append(self._video_segment(await ensure_aac_lc(path)))
             case AudioContent():
                 segs.append(
                     File(name=path.name, file=self._to_file_uri(path))
@@ -359,9 +361,15 @@ class MessageSender:
         text = "\n".join(line for line in lines if line).strip()
         return [Plain(text)] if text else []
 
-    async def _merge_gallery(self, contents: list) -> list:
-        """图片超过阈值时拼成一张图，只在没有合并转发可用的模式下调用"""
+    async def _merge_gallery(self, contents: list, reserved: int = 0) -> list:
+        """图片超过阈值时上下拼成长图，只在没有合并转发可用的模式下调用
+
+        Args:
+            reserved: 其他分组还要发的媒体数，它们和图片共用被动回复次数
+        """
         threshold = int(self.cfg.image_merge_threshold or 0)
+        if threshold > 0:
+            threshold = max(1, threshold - reserved)
         images = [cont for cont in contents if isinstance(cont, ImageContent)]
         if threshold <= 0 or len(images) <= threshold:
             return contents
@@ -372,17 +380,17 @@ class MessageSender:
                 paths.append(await cont.get_path())
             except DownloadException as e:
                 logger.warning(f"图集拼图跳过一张下载失败的图片: {e.message}")
-        collage = await self.renderer.render_gallery(paths) if paths else None
-        if collage is None:
+        pages = await stitch_gallery(paths, self.cfg.cache_dir) if paths else None
+        if not pages:
             return contents
 
-        logger.info(f"图集 {len(paths)} 张图片已拼成一张发送")
+        logger.info(f"图集 {len(paths)} 张图片已拼成 {len(pages)} 张长图发送")
         merged: list = []
         for cont in contents:
             if not isinstance(cont, ImageContent):
                 merged.append(cont)
             elif cont is images[0]:
-                merged.append(ImageContent(collage))
+                merged.extend(ImageContent(page) for page in pages)
         return merged
 
     def _resolve_groups(self, result: ParseResult) -> list[SendGroup]:
@@ -397,11 +405,12 @@ class MessageSender:
         group: SendGroup,
         *,
         direct_media: bool = False,
+        reserved: int = 0,
     ) -> bool:
         qq_official_mode = self._use_qq_official_mode(event)
         contents = group.contents
         if qq_official_mode or direct_media:
-            contents = await self._merge_gallery(contents)
+            contents = await self._merge_gallery(contents, reserved)
         plan = self._build_send_plan(
             result,
             contents,
@@ -495,34 +504,43 @@ class MessageSender:
         2. 发送预览卡片（如有）
         3. 构建消息段
         4. 必要时合并转发
-        5. 最终发送
+        5. 正文没发出任何内容时改发文字
+        6. 发送附加分组（评论区、长文文件等）
         """
         groups = self._resolve_groups(result)
+        extras = result.extra_groups
+        total = sum(len(group.contents) for group in (*groups, *extras))
 
         sent = False
         for group in groups:
-            sent = (
-                await self._send_group(
-                    event,
-                    result,
-                    group,
-                    direct_media=direct_media,
-                )
-                or sent
-            )
+            if await self._send_group(
+                event,
+                result,
+                group,
+                direct_media=direct_media,
+                reserved=total - len(group.contents),
+            ):
+                sent = True
 
         if not sent:
-            segs = self._build_text_fallback(result)
-            if not segs:
-                logger.warning("发送结果为空，不执行发送")
-                return False
+            sent = await self._send_text_fallback(event, result)
 
-            try:
-                await event.send(event.chain_result(segs))
-                return True
-            except Exception as e:
-                seg_meta = self._collect_seg_meta(segs)
-                logger.error(f"发送解析结果失败： error={e}, segments={seg_meta}")
-                return False
+        for group in extras:
+            if await self._send_group(event, result, group, direct_media=direct_media):
+                sent = True
+        return sent
 
-        return True
+    async def _send_text_fallback(
+        self, event: AstrMessageEvent, result: ParseResult
+    ) -> bool:
+        segs = self._build_text_fallback(result)
+        if not segs:
+            logger.warning("发送结果为空，不执行发送")
+            return False
+        try:
+            await event.send(event.chain_result(segs))
+            return True
+        except Exception as e:
+            seg_meta = self._collect_seg_meta(segs)
+            logger.error(f"发送解析结果失败： error={e}, segments={seg_meta}")
+            return False

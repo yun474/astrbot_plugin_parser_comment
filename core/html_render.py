@@ -7,6 +7,7 @@
 import asyncio
 import base64
 import hashlib
+import os
 import sys
 import uuid
 from contextlib import asynccontextmanager
@@ -21,7 +22,8 @@ from markupsafe import Markup, escape
 from PIL import Image, ImageChops, UnidentifiedImageError
 
 from .config import PluginConfig
-from .utils import safe_unlink
+from .exception import ParseException
+from .utils import fmt_count, safe_unlink
 
 TEMPLATES_DIR = Path(__file__).parent / "resources" / "templates"
 FONT_PATH = Path(__file__).parent / "resources" / "HYSongYunLangHeiW-1.ttf"
@@ -51,6 +53,7 @@ TEMPLATES = Environment(
     trim_blocks=True,
     lstrip_blocks=True,
 )
+TEMPLATES.filters["count_text"] = fmt_count
 TEMPLATES.globals["font_url"] = FONT_PATH.as_uri()
 TEMPLATES.globals["symbol_font_urls"] = [p.as_uri() for p in SYMBOL_FONT_PATHS]
 
@@ -105,6 +108,7 @@ class HtmlRenderer:
     SCALE = 2
     """Playwright 截图倍率, 文字在手机上看也清晰"""
     JPEG_QUALITY = 90
+    READY_TIMEOUT = 30
     IDLE_TIMEOUT = 120
     """浏览器空闲多少秒后整个退出, 常驻的 Chromium 很吃内存"""
 
@@ -201,6 +205,15 @@ class HtmlRenderer:
             if playwright is not None:
                 await playwright.stop()
 
+    async def wait_ready(self) -> None:
+        """等共享浏览器可用; 首次使用要下载浏览器, 不让用户干等, 下载在后台继续"""
+        try:
+            await asyncio.wait_for(self._get_browser(), self.READY_TIMEOUT)
+        except Exception as e:
+            raise ParseException(
+                "浏览器还没准备好，首次使用需要下载（约 150 MB），请过几分钟再试"
+            ) from e
+
     async def _get_browser(self):
         if self._browser is not None and self._browser.is_connected():
             return self._browser
@@ -246,6 +259,8 @@ class HtmlRenderer:
             "playwright",
             "install",
             "chromium",
+            # 浏览器目录可能与其他程序共用, 不清理别的版本
+            env={**os.environ, "PLAYWRIGHT_SKIP_BROWSER_GC": "1"},
             stdout=asyncio.subprocess.DEVNULL,
             stderr=asyncio.subprocess.PIPE,
         )
