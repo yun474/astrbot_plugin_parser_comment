@@ -119,6 +119,20 @@ def test_migration_runs_once_and_writes_reach_groups(config):
     assert cfg.blacklist == ["b"]
 
 
+@pytest.mark.parametrize(("stored", "expected"), [(4, 2), (6, 6), (0, 0)])
+def test_merge_threshold_follows_new_default(config, stored, expected):
+    raw = FakeAstrBotConfig(OLD)
+    config(raw)
+    raw["config_version"] = 1
+    raw["mode"]["image_merge_threshold"] = stored
+    raw.saved = 0
+    assert config(raw).image_merge_threshold == expected
+    assert raw.saved
+    # 升级只做一次, 之后手动改回 4 不会再被动
+    raw["mode"]["image_merge_threshold"] = 4
+    assert config(raw).image_merge_threshold == 4
+
+
 def test_schema_matches_config_class(config):
     config(FakeAstrBotConfig(OLD))
     module = sys.modules["core.config"]

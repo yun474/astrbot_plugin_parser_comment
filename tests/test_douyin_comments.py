@@ -16,6 +16,7 @@ def module(monkeypatch):
     install_stubs(monkeypatch)
     for name in (
         "core.html_render",
+        "core.work_card",
         "core.comment_card",
         "core.parsers.douyin.comments",
     ):
@@ -278,9 +279,10 @@ def test_parser_attaches_comment_group(module, tmp_path, kind):
             cover_url="https://example.com/cover.jpg",
             avatar_url=None,
             create_time=1,
+            statistics=SimpleNamespace(rows=[("like", "点赞", 12000)]),
         )
         parser._load_share_data = AsyncMock(return_value=("https://example.com", data))
-        parser.create_author = lambda *args, **kw: "author"
+        parser.create_author = lambda *args, **kw: SimpleNamespace(avatar=None)
         parser.ios_headers = {}
         parser.result = lambda **kwargs: kwargs
         svc = service(module, tmp_path)
@@ -294,5 +296,6 @@ def test_parser_attaches_comment_group(module, tmp_path, kind):
         assert call.args == ("123",)
         assert call.kwargs["title"] == "作品" and call.kwargs["author"] == "作者"
         assert call.kwargs["cover"] == "https://example.com/cover.jpg"
+        assert call.kwargs["work"]["stats"] == [("like", "点赞", "1.2万")]
 
     asyncio.run(run())

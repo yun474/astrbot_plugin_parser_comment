@@ -54,7 +54,18 @@ class SteamParser(BaseParser):
             author="、".join(developers),
         )
         return self.comment_service.attach(
-            result, appid, lambda: steam_comments.fetch(self, appid)
+            result,
+            appid,
+            lambda: steam_comments.fetch(self, appid),
+            stats=[
+                ("like", "好评率", rating.partition("（")[0]),
+                (
+                    "reply",
+                    "评测",
+                    (app.get("recommendations") or {}).get("total"),
+                ),
+                ("coin", "价格", self._price(app).partition("（")[0]),
+            ],
         )
 
     async def _details(self, appid: str) -> tuple[dict, bool]:

@@ -376,11 +376,13 @@ class DouyinParser(BaseParser):
             ]
         return contents
 
-    def _gallery_send_groups(self, contents, vid, title, author, *, kind, cover=None):
+    def _gallery_send_groups(
+        self, contents, vid, title, author, *, kind, cover=None, **work
+    ):
         from ...data import SendGroup
 
         groups = self.comment_service.build_send_groups(
-            contents, vid, title, author, kind=kind, cover=cover
+            contents, vid, title, author, kind=kind, cover=cover, **work
         )
         if self.mycfg.gallery_merge_video and kind == "note":
             if not groups:
@@ -440,6 +442,9 @@ class DouyinParser(BaseParser):
                 video_data.author.nickname,
                 kind="note" if video_data.images else ty,
                 cover=self._first_image_url(video_data.images) or video_data.cover_url,
+                avatar=author.avatar,
+                timestamp=video_data.create_time,
+                stats=video_data.statistics.rows if video_data.statistics else (),
             ),
             timestamp=video_data.create_time,
         )
@@ -617,6 +622,9 @@ class DouyinParser(BaseParser):
                 slides_data.name,
                 kind="note",
                 cover=self._first_image_url(slides_data.images),
+                avatar=author.avatar,
+                timestamp=slides_data.create_time,
+                stats=slides_data.statistics.rows if slides_data.statistics else (),
             ),
             timestamp=slides_data.create_time,
         )

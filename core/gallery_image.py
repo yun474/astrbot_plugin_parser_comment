@@ -1,13 +1,14 @@
-"""多图拼长图: 从上到下依次排列, 不缩小原图
+"""多图拼长图: 从上到下依次排列, 始终只出一张
 
-给官 Bot 这类不能合并转发的场景用。宽度不一致时窄图放大对齐最宽的一张,
-原图像素不丢失; 单张长图过高或过大时自动分成多张。
+给官 Bot 这类不能合并转发的场景用。所有图片缩放到同一宽度, 图片太多或体积超限时
+降低整张图的质量和宽度, 不再分成几张。
 """
 
 import asyncio
 import hashlib
 from io import BytesIO
 from pathlib import Path
+from uuid import uuid4
 
 from astrbot.api import logger
 from PIL import Image
@@ -15,109 +16,75 @@ from PIL import Image
 GAP = 8
 """图片之间的留白"""
 BG_COLOR = (255, 255, 255)
+MAX_WIDTH = 1440
+"""手机上看足够清楚, 再宽只会让体积和内存翻倍"""
 MAX_HEIGHT = 30_000
 """JPEG 最高 65535 像素, 再高部分手机也打不开"""
-MAX_PIXELS = 60_000_000
 MAX_BYTES = 7 * 1024 * 1024
 """官方接口图片只能 base64 直传, 编码后不能超过 10 MB"""
-MAX_WIDTH_RATIO = 2
-"""同一张长图里最宽与最窄图片的宽度比上限, 避免小图被过度放大"""
-MAX_PAGES = 3
-"""官方接口一条消息只能回复 5 次, 张数超出时才逐档降低 JPEG 质量"""
-QUALITIES = (95, 90, 85)
+QUALITIES = (95, 90, 85, 80)
 
 
-async def stitch_gallery(paths: list[Path], cache_dir: Path) -> list[Path] | None:
-    """按顺序拼成一张或多张长图, 失败返回 None"""
+async def stitch_gallery(paths: list[Path], cache_dir: Path) -> Path | None:
+    """按顺序拼成一张长图, 失败返回 None"""
     # 素材文件名本身就是按资源算的, 同一组图拼出来的结果可以复用
-    seed = "vertical-v1|" + "|".join(p.name for p in paths)
+    seed = "single-v1|" + "|".join(p.name for p in paths)
     digest = hashlib.sha256(seed.encode()).hexdigest()[:16]
+    output = cache_dir / f"gallery_{digest}.jpg"
+    if output.exists():
+        return output
     try:
-        return await asyncio.to_thread(_stitch, paths, cache_dir / f"gallery_{digest}")
+        return await asyncio.to_thread(_stitch, paths, output)
     except Exception as e:
         logger.error(f"图集拼图失败: {e}")
         return None
 
 
-def _stitch(paths: list[Path], stem: Path) -> list[Path]:
-    cached = sorted(
-        stem.parent.glob(f"{stem.name}_*.jpg"), key=lambda p: int(p.stem.split("_")[-2])
-    )
-    if cached and len(cached) == int(cached[0].stem.rsplit("_", 1)[-1]):
-        return cached
-
+def _stitch(paths: list[Path], output: Path) -> Path:
     sizes = []
     for path in paths:
         with Image.open(path) as img:
             sizes.append(img.size)
-    groups = _split_pages(sizes)
-    pages: list[bytes] = []
-    for quality in QUALITIES:
-        pages = [
-            page for group in groups for page in _encode(paths, sizes, group, quality)
-        ]
-        if len(pages) <= max(MAX_PAGES, len(groups)):
-            break
 
-    outputs = []
-    for i, page in enumerate(pages, 1):
-        # 文件名带总张数, 中途失败留下的半套不会被当成完整结果
-        output = stem.with_name(f"{stem.name}_{i}_{len(pages)}.jpg")
-        output.write_bytes(page)
-        outputs.append(output)
-    return outputs
-
-
-def _split_pages(sizes: list[tuple[int, int]]) -> list[list[int]]:
-    """按高度、像素总量和宽度差距把图片下标分页"""
-    groups: list[list[int]] = []
-    for i in range(len(sizes)):
-        if groups and _fits(sizes, [*groups[-1], i]):
-            groups[-1].append(i)
-        else:
-            groups.append([i])
-    return groups
+    gaps = GAP * (len(paths) - 1)
+    ratio = sum(height / width for width, height in sizes)
+    width = min(MAX_WIDTH, max(w for w, _ in sizes), int((MAX_HEIGHT - gaps) / ratio))
+    width = max(1, width)
+    while True:
+        canvas = _compose(paths, sizes, width)
+        for quality in QUALITIES:
+            data = _encode(canvas, quality)
+            if len(data) <= MAX_BYTES or width == 1:
+                # 先写临时文件, 中途失败留下的半张图不会被当成缓存
+                temp = output.with_name(f"{output.stem}_{uuid4().hex[:8]}.tmp")
+                temp.write_bytes(data)
+                return temp.replace(output)
+        # 体积大致和面积成正比, 多缩一点免得反复重试
+        width = max(1, int(width * min(0.9, (MAX_BYTES / len(data)) ** 0.5 * 0.95)))
 
 
-def _fits(sizes: list[tuple[int, int]], group: list[int]) -> bool:
-    widths = [sizes[i][0] for i in group]
-    if max(widths) > min(widths) * MAX_WIDTH_RATIO:
-        return False
-    width, height = _canvas_size(sizes, group)
-    return height <= MAX_HEIGHT and width * height <= MAX_PIXELS
-
-
-def _canvas_size(sizes: list[tuple[int, int]], group: list[int]) -> tuple[int, int]:
-    width = max(sizes[i][0] for i in group)
-    height = sum(round(sizes[i][1] * width / sizes[i][0]) for i in group)
-    return width, height + GAP * (len(group) - 1)
-
-
-def _encode(paths, sizes, group: list[int], quality: int) -> list[bytes]:
-    """拼好一页并编码, 体积超限时对半拆开"""
-    width, height = _canvas_size(sizes, group)
-    canvas = Image.new("RGB", (width, height), BG_COLOR)
+def _compose(paths: list[Path], sizes: list[tuple[int, int]], width: int):
+    heights = [max(1, round(h * width / w)) for w, h in sizes]
+    total = sum(heights) + GAP * (len(paths) - 1)
+    canvas = Image.new("RGB", (width, total), BG_COLOR)
     y = 0
-    for i in group:
-        with Image.open(paths[i]) as raw:
+    for path, height in zip(paths, heights):
+        with Image.open(path) as raw:
+            # JPEG 可以直接按较小尺寸解码, 高清原图省一大半内存和时间
+            raw.draft("RGB", (width, height))
             img = _flatten(raw)
-        if img.width != width:
-            img = img.resize(
-                (width, round(img.height * width / img.width)), Image.Resampling.LANCZOS
-            )
+        if img.size != (width, height):
+            img = img.resize((width, height), Image.Resampling.LANCZOS)
         canvas.paste(img, (0, y))
-        y += img.height + GAP
+        y += height + GAP
+    return canvas
 
+
+def _encode(canvas: Image.Image, quality: int) -> bytes:
     buffer = BytesIO()
     # 关闭色度抽样, 彩色文字边缘不发虚
     canvas.save(buffer, "JPEG", quality=quality, subsampling=0)
-    if buffer.tell() <= MAX_BYTES or len(group) == 1:
-        return [buffer.getvalue()]
-    middle = len(group) // 2
-    return [
-        *_encode(paths, sizes, group[:middle], quality),
-        *_encode(paths, sizes, group[middle:], quality),
-    ]
+    return buffer.getvalue()
 
 
 def _flatten(img: Image.Image) -> Image.Image:

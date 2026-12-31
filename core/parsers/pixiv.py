@@ -22,6 +22,7 @@ from ..data import ImageContent, Platform
 from ..download import Downloader
 from ..exception import DownloadException, ParseException
 from ..translate import translate
+from ..work_card import Stat
 from ._post import Part, Picture, build_post, request_json, split_article
 from .base import BaseParser, handle
 from .comments import pixiv as pixiv_comments
@@ -98,6 +99,7 @@ class PixivParser(BaseParser):
             lambda: pixiv_comments.fetch(
                 self, "illust", pid, int(work.get("commentCount") or 0)
             ),
+            stats=_stats(work),
         )
 
     @handle("pixiv.net/novel/", r"pixiv\.net/novel/show\.php\?(?:\S*&)?id=(?P<nid>\d+)")
@@ -122,6 +124,7 @@ class PixivParser(BaseParser):
             lambda: pixiv_comments.fetch(
                 self, "novel", nid, int(work.get("commentCount") or 0)
             ),
+            stats=_stats(work),
         )
 
     @staticmethod
@@ -226,6 +229,15 @@ def clean_novel(text: str) -> str:
 def _tag_translation(tag: dict) -> str:
     translation = (tag.get("translation") or {}).get("en")
     return f"（{translation}）" if translation else ""
+
+
+def _stats(work: dict) -> list[Stat]:
+    return [
+        ("view", "浏览", work.get("viewCount")),
+        ("like", "点赞", work.get("likeCount")),
+        ("favorite", "收藏", work.get("bookmarkCount")),
+        ("reply", "评论", work.get("commentCount")),
+    ]
 
 
 def _timestamp(value: Any) -> int | None:

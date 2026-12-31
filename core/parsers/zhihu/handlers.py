@@ -39,11 +39,29 @@ class ZhihuHandlerMixin:
     async def _parse_pin(self, searched: re.Match[str]):
         return await self.parse_pin(searched.group("pin_id"))
 
-    def _with_comments(self, result, kind: str, cid: str):
-        """知乎评论接口必须登录, 没配 Cookie 时不附评论区"""
+    def _with_comments(self, result, kind: str, cid: str, *counts):
+        """知乎评论接口必须登录, 没配 Cookie 时不附评论区
+
+        Args:
+            counts: 依次为赞同、评论、收藏、喜欢数
+        """
         if self.mycfg.cookies:
             self.comment_service.attach(
-                result, cid, lambda: zhihu_comments.fetch(self, kind, cid)
+                result,
+                cid,
+                lambda: zhihu_comments.fetch(self, kind, cid),
+                stats=[
+                    (icon, label, count)
+                    for (icon, label), count in zip(
+                        (
+                            ("like", "赞同"),
+                            ("reply", "评论"),
+                            ("favorite", "收藏"),
+                            ("heart-line", "喜欢"),
+                        ),
+                        counts,
+                    )
+                ],
             )
         return result
 
@@ -95,7 +113,15 @@ class ZhihuHandlerMixin:
             send_groups=send_groups,
             extra={"info": self._build_article_card_meta(article, stats)},
         )
-        return self._with_comments(result, "articles", article_id)
+        return self._with_comments(
+            result,
+            "articles",
+            article_id,
+            article.get("voteupCount"),
+            article.get("commentCount"),
+            article.get("favlistsCount") or article.get("favoriteCount"),
+            article.get("likedCount"),
+        )
 
     async def parse_answer(self, question_id: str, answer_id: str):
         url = self._answer_url(question_id, answer_id)
@@ -157,7 +183,15 @@ class ZhihuHandlerMixin:
             send_groups=send_groups,
             extra={"info": self._build_answer_card_meta(answer_stats)},
         )
-        return self._with_comments(result, "answers", answer_id)
+        return self._with_comments(
+            result,
+            "answers",
+            answer_id,
+            answer.get("voteupCount"),
+            answer.get("commentCount"),
+            answer.get("favlistsCount") or answer.get("favoriteCount"),
+            answer.get("thanksCount") or answer.get("likedCount"),
+        )
 
     async def parse_question(self, question_id: str):
         url = self._question_url(question_id)
@@ -278,4 +312,10 @@ class ZhihuHandlerMixin:
             send_groups=send_groups,
             extra={"info": self._build_pin_card_meta(payload)},
         )
-        return self._with_comments(result, "pins", pin_id)
+        return self._with_comments(
+            result,
+            "pins",
+            pin_id,
+            payload.get("voteup_count") or payload.get("voteupCount"),
+            payload.get("comment_count") or payload.get("commentCount"),
+        )

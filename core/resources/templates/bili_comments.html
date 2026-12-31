@@ -1,6 +1,8 @@
 {% extends "bili_base.html" %}
 {% block style %}
 .head { padding: 16px 20px 0; }
+.head.plain { padding-top: 4px; }
+{% include "work_hero_style.html" %}
 .video { display: flex; gap: 12px; align-items: center; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
 .video img { width: 96px; height: 60px; border-radius: 6px; object-fit: cover; flex: none; background: var(--bg2); }
 .video .vtitle {
@@ -68,7 +70,10 @@
 {% block body %}
 {% include "bili_icons.html" %}
 <div class="card">
-  <div class="head">
+  {% if work %}{% include "work_hero.html" %}{% endif %}
+
+  <div class="head{% if work %} plain{% endif %}">
+    {% if not work %}
     <div class="video">
       {% if cover %}<img src="{{ cover }}">{% endif %}
       <div>
@@ -76,6 +81,7 @@
         <div class="vmeta">{{ up_name }} · {{ kind }}评论区</div>
       </div>
     </div>
+    {% endif %}
     <div class="bar">
       <span class="h">评论</span><span class="count">{{ total }}</span>
       <span class="tabs"><b>最热</b><i></i><span>最新</span></span>

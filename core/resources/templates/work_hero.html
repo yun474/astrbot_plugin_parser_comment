@@ -1,0 +1,32 @@
+{% if cover %}
+<div class="hero{% if cover_tall %} tall{% endif %}">
+  {% if cover_tall %}<img class="blur" src="{{ cover }}">{% endif %}
+  <img class="main" src="{{ cover }}">
+  <span class="logo">{{ footer }}</span>
+  {% if work.duration %}<span class="dur">{{ work.duration }}</span>{% endif %}
+</div>
+{% endif %}
+<div class="wbody">
+  <div class="wtitle">{{ title }}</div>
+  {% if author or work.date %}
+  <div class="up">
+    {% if author %}
+    {% if work.avatar %}<img class="avatar" src="{{ work.avatar }}">{% else %}<div class="avatar-fallback">{{ author[:1] }}</div>{% endif %}
+    {% endif %}
+    <div>
+      {% if author %}<div class="name">{{ author }}</div>{% endif %}
+      {% if work.date %}<div class="meta">{{ work.date }}</div>{% endif %}
+    </div>
+  </div>
+  {% endif %}
+  {% if work.stats %}
+  <div class="stats">
+    {% for icon, label, value in work.stats %}
+    <div class="stat">
+      <div class="num"><svg class="icon"><use href="#i-{{ 'heart-line' if icon == 'like' and heart else icon }}"/></svg>{{ value }}</div>
+      <div class="label">{{ label }}</div>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+</div>

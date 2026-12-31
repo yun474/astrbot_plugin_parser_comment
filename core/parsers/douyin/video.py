@@ -38,6 +38,24 @@ class Image(Struct):
     url_list: list[str] = field(default_factory=list)
 
 
+class Statistics(Struct):
+    """互动数据, 分享页的 play_count 恒为 0, 不取"""
+
+    digg_count: int | None = None
+    collect_count: int | None = None
+    share_count: int | None = None
+    comment_count: int | None = None
+
+    @property
+    def rows(self) -> list[tuple[str, str, int | None]]:
+        return [
+            ("like", "点赞", self.digg_count),
+            ("favorite", "收藏", self.collect_count),
+            ("share", "分享", self.share_count),
+            ("reply", "评论", self.comment_count),
+        ]
+
+
 class VideoData(Struct):
     create_time: int
     author: Author
@@ -46,6 +64,7 @@ class VideoData(Struct):
     video: Video | None = None
     music: Music | None = None
     image_album_music_info: MusicClip | None = None
+    statistics: Statistics | None = None
 
     @property
     def image_url_lists(self) -> list[list[str]]:

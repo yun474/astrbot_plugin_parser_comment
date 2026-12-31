@@ -77,7 +77,7 @@ class KuaiShouParser(BaseParser):
                 self.create_video_content(
                     video_url,
                     photo.cover_url,
-                    photo.duration,
+                    photo.duration / 1000,
                     headers=self.ios_headers,
                     video_name=f"kuaishou_{photo_id}.mp4" if photo_id else None,
                 )
@@ -109,7 +109,16 @@ class KuaiShouParser(BaseParser):
         )
         if photo_id:
             self.comment_service.attach(
-                result, photo_id, lambda: kuaishou_comments.fetch(self, photo_id)
+                result,
+                photo_id,
+                lambda: kuaishou_comments.fetch(self, photo_id),
+                stats=[
+                    ("play", "播放", photo.view_count),
+                    ("like", "点赞", photo.like_count),
+                    ("favorite", "收藏", photo.collection_count),
+                    ("share", "分享", photo.share_count),
+                    ("reply", "评论", photo.comment_count),
+                ],
             )
         return result
 
@@ -146,12 +155,18 @@ class Photo(Struct):
     caption: str
     timestamp: int
     duration: int = 0
+    """时长, 单位: 毫秒"""
     photo_id: str = field(default="", name="photoId")
     user_name: str = field(default="未知用户", name="userName")
     head_url: str | None = field(default=None, name="headUrl")
     cover_urls: list[CdnUrl] = field(name="coverUrls", default_factory=list)
     main_mv_urls: list[CdnUrl] = field(name="mainMvUrls", default_factory=list)
     ext_params: ExtParams = field(name="ext_params", default_factory=ExtParams)
+    view_count: int | None = field(default=None, name="viewCount")
+    like_count: int | None = field(default=None, name="likeCount")
+    collection_count: int | None = field(default=None, name="collectionCount")
+    share_count: int | None = field(default=None, name="shareCount")
+    comment_count: int | None = field(default=None, name="commentCount")
 
     @property
     def name(self) -> str:

@@ -1,7 +1,7 @@
 from collections.abc import Generator
 from typing import Any
 
-from msgspec import Struct
+from msgspec import Struct, structs
 
 
 class TextNode(Struct, tag="TextNode"):
@@ -104,7 +104,7 @@ class Module(Struct):
     module_author: Author | None = None
     module_content: Content | None = None
     module_top: Top | None = None
-    # module_stat: OpusStat | None = None
+    module_stat: Stat | None = None
 
 
 class Basic(Struct):
@@ -145,6 +145,12 @@ class OpusItem(Struct):
             if module.module_type == "MODULE_TYPE_AUTHOR" and module.module_author:
                 return module.module_author.pub_ts
         return None
+
+    @property
+    def stat(self) -> dict[str, Any]:
+        """互动数据, 与动态接口的 module_stat 同结构"""
+        stat = next((m.module_stat for m in self.item.modules if m.module_stat), None)
+        return structs.asdict(stat) if stat else {}
 
     def gen_text_img(self) -> Generator[TextNode | ImageNode, None, None]:
         """生成图文节点（保持顺序）"""

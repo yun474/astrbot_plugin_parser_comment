@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from PIL import Image
 from stubs import install_stubs
 
 pytest.importorskip("jinja2")
@@ -69,7 +70,7 @@ def test_reply_matching(m, monkeypatch):
     assert desk.match(key, "下一页") == (session, 2)
     assert desk.match(key, "第3页") == desk.match(key, "页3") == (session, 3)
     assert [i.title for i in desk.match(key, " 2，1 2")[1]] == ["1-1", "1-0"]
-    assert len(desk.match(key, "1 2 3 4")[1]) == m.session.MAX_PICKS
+    assert len(desk.match(key, "1 2 3 4")[1]) == 4  # 超出上限的由调用方提示
     # 别人的消息、超出范围的数字和普通聊天都不算选择
     assert desk.match(("group", "other"), "1") is None
     for text in ("9", "0", "666", "1个", "下一页吧"):
@@ -77,6 +78,49 @@ def test_reply_matching(m, monkeypatch):
 
     session.expires = 0
     assert desk.match(key, "1") is None
+
+
+def test_card_hint_and_missing_cover(m, tmp_path):
+    card = importlib.import_module("core.search.card")
+    templates = importlib.import_module("core.html_render").TEMPLATES
+    cover = tmp_path / "a.png"
+    Image.new("RGB", (16, 9), "red").save(cover)
+    pages = []
+
+    async def render_cached(template, context, name):
+        pages.append(templates.get_template(template).render(context))
+        return cover
+
+    async def download(url, **_):
+        if url == "bad":
+            raise OSError
+        return cover
+
+    parser = SimpleNamespace(
+        platform=SimpleNamespace(name="bilibili", display_name="B站"),
+        headers={},
+        proxy=None,
+        downloader=SimpleNamespace(download_img=download),
+        html_renderer=SimpleNamespace(render_cached=render_cached),
+    )
+    session = m.session.SearchSession(parser, "猫", page=1)
+
+    def items(*covers):
+        return [
+            m.search.SearchItem(title="t", url="u", cover=c, duration="1:05")
+            for c in covers
+        ]
+
+    asyncio.run(card.render(session, items("ok", "bad"), mention=True))
+    asyncio.run(card.render(session, items(None, None)))
+    # 缺封面的一条仍占位并保留时长
+    assert pages[0].count('class="cover"') == 2 == pages[0].count("<span>1:05</span>")
+    assert pages[0].count('class="blank"') == 1
+    assert "@我并回复编号" in pages[0]
+    # 平台本来就没有封面时不留空位; 私聊等场景不要求 @
+    assert 'class="cover"' not in pages[1]
+    assert "@我" not in pages[1] and "120 秒内回复编号" in pages[1]
+    assert "@我并回复编号" in card.as_text(session, items(None), mention=True)
 
 
 def test_browser_platform_needs_login(m):

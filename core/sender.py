@@ -361,16 +361,15 @@ class MessageSender:
         text = "\n".join(line for line in lines if line).strip()
         return [Plain(text)] if text else []
 
-    async def _merge_gallery(self, contents: list, reserved: int = 0) -> list:
-        """图片超过阈值时上下拼成长图，只在没有合并转发可用的模式下调用
-
-        Args:
-            reserved: 其他分组还要发的媒体数，它们和图片共用被动回复次数
-        """
+    async def _merge_gallery(self, contents: list) -> list:
+        """图片超过阈值时上下拼成一张长图，只在没有合并转发可用的模式下调用"""
         threshold = int(self.cfg.image_merge_threshold or 0)
-        if threshold > 0:
-            threshold = max(1, threshold - reserved)
-        images = [cont for cont in contents if isinstance(cont, ImageContent)]
+        images = [
+            cont
+            for cont in contents
+            if isinstance(cont, GraphicsContent)
+            or (isinstance(cont, ImageContent) and not cont.standalone)
+        ]
         if threshold <= 0 or len(images) <= threshold:
             return contents
 
@@ -380,17 +379,20 @@ class MessageSender:
                 paths.append(await cont.get_path())
             except DownloadException as e:
                 logger.warning(f"图集拼图跳过一张下载失败的图片: {e.message}")
-        pages = await stitch_gallery(paths, self.cfg.cache_dir) if paths else None
-        if not pages:
+        page = await stitch_gallery(paths, self.cfg.cache_dir) if paths else None
+        if page is None:
             return contents
 
-        logger.info(f"图集 {len(paths)} 张图片已拼成 {len(pages)} 张长图发送")
+        logger.info(f"图集 {len(paths)} 张图片已拼成一张长图发送")
         merged: list = []
         for cont in contents:
-            if not isinstance(cont, ImageContent):
+            if cont is images[0]:
+                merged.append(ImageContent(page))
+            if isinstance(cont, GraphicsContent):
+                # 图文混排的配文留在原来的位置
+                merged.extend(TextContent(t) for t in (cont.text, cont.alt) if t)
+            elif not isinstance(cont, ImageContent) or cont.standalone:
                 merged.append(cont)
-            elif cont is images[0]:
-                merged.extend(ImageContent(page) for page in pages)
         return merged
 
     def _resolve_groups(self, result: ParseResult) -> list[SendGroup]:
@@ -405,12 +407,11 @@ class MessageSender:
         group: SendGroup,
         *,
         direct_media: bool = False,
-        reserved: int = 0,
     ) -> bool:
         qq_official_mode = self._use_qq_official_mode(event)
         contents = group.contents
         if qq_official_mode or direct_media:
-            contents = await self._merge_gallery(contents, reserved)
+            contents = await self._merge_gallery(contents)
         plan = self._build_send_plan(
             result,
             contents,
@@ -508,24 +509,16 @@ class MessageSender:
         6. 发送附加分组（评论区、长文文件等）
         """
         groups = self._resolve_groups(result)
-        extras = result.extra_groups
-        total = sum(len(group.contents) for group in (*groups, *extras))
 
         sent = False
         for group in groups:
-            if await self._send_group(
-                event,
-                result,
-                group,
-                direct_media=direct_media,
-                reserved=total - len(group.contents),
-            ):
+            if await self._send_group(event, result, group, direct_media=direct_media):
                 sent = True
 
         if not sent:
             sent = await self._send_text_fallback(event, result)
 
-        for group in extras:
+        for group in result.extra_groups:
             if await self._send_group(event, result, group, direct_media=direct_media):
                 sent = True
         return sent

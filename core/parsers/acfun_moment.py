@@ -44,4 +44,11 @@ async def parse_moment(parser, moment_id: str):
         result,
         f"moment_{moment_id}",
         lambda: acfun_comments.fetch(parser, int(moment_id), acfun_comments.MOMENT),
+        title=text,
+        stats=[
+            ("like", "点赞", moment.get("likeCount")),
+            ("coin", "香蕉", moment.get("bananaCount")),
+            ("share", "分享", moment.get("shareCount")),
+            ("reply", "评论", moment.get("commentCount")),
+        ],
     )

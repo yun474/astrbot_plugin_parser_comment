@@ -81,8 +81,17 @@ class MiyousheParser(BaseParser):
             avatar=user.get("avatar_url"),
             timestamp=int(post.get("created_at") or 0) or None,
         )
+        stat = full.get("stat") or {}
         return self.comment_service.attach(
-            result, post_id, lambda: miyoushe_comments.fetch(self, post_id)
+            result,
+            post_id,
+            lambda: miyoushe_comments.fetch(self, post_id),
+            stats=[
+                ("view", "浏览", stat.get("view_num")),
+                ("like", "点赞", stat.get("like_num")),
+                ("favorite", "收藏", stat.get("bookmark_num")),
+                ("reply", "评论", stat.get("reply_num")),
+            ],
         )
 
     @staticmethod

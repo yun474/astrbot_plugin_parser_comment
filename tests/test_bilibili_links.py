@@ -82,6 +82,14 @@ def test_opus_uses_top_album_when_body_has_no_image(load):
     assert _opus(load, [TOP]) == ["a", "b"]
 
 
+def test_opus_exposes_module_stat(load):
+    opus = load("opus")
+    stat = {"module_type": "MODULE_TYPE_STAT", "module_stat": {"like": {"count": 7}}}
+    item = {"id_str": "1", "type": 1, "modules": [stat]}
+    data = msgspec.convert({"item": item}, opus.OpusItem, strict=False)
+    assert data.stat["like"]["count"] == 7 and data.stat["coin"] is None
+
+
 def test_opus_does_not_repeat_body_images(load):
     body = {
         "module_type": "MODULE_TYPE_CONTENT",

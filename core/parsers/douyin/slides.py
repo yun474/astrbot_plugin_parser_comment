@@ -1,6 +1,7 @@
 from msgspec import Struct, field
 
 from .music import Music, MusicClip
+from .video import Statistics
 
 
 class PlayAddr(Struct):
@@ -39,6 +40,7 @@ class SlidesData(Struct):
     images: list[Image]
     music: Music | None = None
     image_album_music_info: MusicClip | None = None
+    statistics: Statistics | None = None
 
     @property
     def name(self) -> str:

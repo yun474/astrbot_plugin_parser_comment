@@ -86,7 +86,7 @@ def test_gallery_downloads_dynamic_media_instead_of_cover(modules, entry):
             download_img=Mock(return_value=Path("image.jpg")),
             download_video=Mock(return_value=Path("live.mp4")),
         )
-        parser.create_author = Mock(return_value=None)
+        parser.create_author = Mock(return_value=SimpleNamespace(avatar=None))
         parser.comment_service = SimpleNamespace(
             build_send_groups=Mock(return_value=[])
         )
@@ -157,6 +157,7 @@ def test_dynamic_gallery_keeps_order_with_or_without_comments(
         )
         service.enabled, service.limit, service.merge = enabled, limit, merge
         service.platform = SimpleNamespace(name="douyin")
+        service.parser = SimpleNamespace(cfg=SimpleNamespace(timezone=None))
         service._build = AsyncMock(return_value=Path("comments.jpg"))
         contents = [
             modules.data.DynamicContent(Path("live.mp4")),

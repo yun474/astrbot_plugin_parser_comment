@@ -275,7 +275,14 @@ class WeiBoParser(BaseParser):
         result = await self.build_weibo_data(weibo_data)
         if mid := weibo_data.id:
             self.comment_service.attach(
-                result, mid, lambda: weibo_comments.fetch(self, mid)
+                result,
+                mid,
+                lambda: weibo_comments.fetch(self, mid),
+                stats=[
+                    ("share", "转发", weibo_data.reposts_count),
+                    ("reply", "评论", weibo_data.comments_count),
+                    ("like", "点赞", weibo_data.attitudes_count),
+                ],
             )
         return result
 
@@ -421,6 +428,10 @@ class WeiboData(Struct):
     pics: list[Pic] | None = None
     page_info: PageInfo | None = None
     retweeted_status: "WeiboData | None" = None  # 转发微博
+    # 数字很大时接口给的是 "100万+" 这样的文字
+    reposts_count: int | str | None = None
+    comments_count: int | str | None = None
+    attitudes_count: int | str | None = None
 
     @property
     def title(self) -> str | None:

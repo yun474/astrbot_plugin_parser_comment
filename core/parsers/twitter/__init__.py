@@ -65,7 +65,17 @@ class TwitterParser(BaseParser):
         result = self._build_result(data.tweet)
         tweet_id = searched["id"]
         return self.comment_service.attach(
-            result, tweet_id, lambda: twitter_comments.fetch(self, tweet_id)
+            result,
+            tweet_id,
+            lambda: twitter_comments.fetch(self, tweet_id),
+            stats=[
+                ("view", "浏览", data.tweet.views),
+                ("like", "喜欢", data.tweet.likes),
+                ("share", "转帖", data.tweet.retweets),
+                ("reply", "回复", data.tweet.replies),
+            ],
+            # 已经有推文卡片时不再重复展示作品
+            compact=self.card is not None,
         )
 
     def _build_result(self, tweet: Tweet) -> ParseResult:

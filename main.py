@@ -31,7 +31,12 @@ from .core.render import Renderer
 from .core.search import ALIASES as PLATFORM_ALIASES
 from .core.search import SearchItem
 from .core.search import card as search_card
-from .core.search.session import SearchDesk, SearchSession
+from .core.search.session import (
+    MAX_PICKS,
+    OFFICIAL_MAX_PICKS,
+    SearchDesk,
+    SearchSession,
+)
 from .core.sender import MessageSender
 from .core.utils import extract_json_url
 
@@ -368,12 +373,24 @@ class ParserPlugin(Star):
             return
         await self._show_search(event, session, 1)
 
+    @staticmethod
+    async def _send_tip(event: AstrMessageEvent, text: str) -> None:
+        """处理前的提示, 发送失败不影响后续流程"""
+        try:
+            await event.send(event.plain_result(text))
+        except Exception as e:
+            logger.warning(f"提示消息发送失败: {e}")
+
     def _search_key(self, event: AstrMessageEvent) -> tuple[str, str]:
         return event.unified_msg_origin, event.get_sender_id()
 
     async def _show_search(
         self, event: AstrMessageEvent, session: SearchSession, page: int
     ) -> None:
+        official = self._use_qq_official_mode(event)
+        mention = official and not event.is_private_chat()
+        if official:
+            await self._send_tip(event, "正在搜索，稍等一下哦...")
         try:
             items = await session.show(page)
         except ParseException as e:
@@ -383,11 +400,15 @@ class ParserPlugin(Star):
             return
         try:
             # 首次使用要下载浏览器, 不让用户一直等; 浏览器安装会在后台继续
-            path = await asyncio.wait_for(search_card.render(session, items), 25)
+            path = await asyncio.wait_for(
+                search_card.render(session, items, mention=mention), 25
+            )
             await event.send(event.chain_result([Image.fromFileSystem(str(path))]))
         except Exception as e:
             logger.warning(f"[搜索] 结果卡片发送失败，改发文字: {e!r}")
-            await event.send(event.plain_result(search_card.as_text(session, items)))
+            await event.send(
+                event.plain_result(search_card.as_text(session, items, mention=mention))
+            )
         # 出图也要时间, 从发出去开始计时
         session.touch()
         self.search_desk.put(self._search_key(event), session)
@@ -403,9 +424,25 @@ class ParserPlugin(Star):
         if isinstance(action, int):
             await self._show_search(event, session, action)
             return True
-        self.search_desk.drop(key)
-        for item in action:
+        official = self._use_qq_official_mode(event)
+        limit = OFFICIAL_MAX_PICKS if official else MAX_PICKS
+        extra = len(action) > limit
+        tips = []
+        if extra:
+            tips.append(
+                f"一次最多发 {limit} 条，先发前 {limit} 条，剩下的稍后再回复编号"
+            )
+        else:
+            self.search_desk.drop(key)
+        if official:
+            tips.append("云云帮你发视频，稍等一下哦...")
+        if tips:
+            await self._send_tip(event, "\n".join(tips))
+        for item in action[:limit]:
             await self._send_search_item(event, item)
+        if extra:
+            # 下载发送也要时间, 发完重新计时, 让剩下的还能接着选
+            session.touch()
         return True
 
     async def _send_search_item(
@@ -514,10 +551,7 @@ class ParserPlugin(Star):
             return
 
         if qq_official_mode and not card_wakeup:
-            try:
-                await event.send(event.plain_result("云云帮你发视频，稍等一下哦..."))
-            except Exception as e:
-                logger.warning(f"[QQOfficial] 开始解析提示发送失败: {e}")
+            await self._send_tip(event, "云云帮你发视频，稍等一下哦...")
 
         # 解析并发送，失败时撤销防抖记录
         with self.debouncer.attempt(umo, link) as attempt:

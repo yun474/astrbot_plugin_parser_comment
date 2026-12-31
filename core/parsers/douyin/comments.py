@@ -9,6 +9,7 @@ from astrbot.api import logger
 
 from ...comment_card import MAX_REPLIES, CommentCardService, make_comment
 from ...data import DynamicContent, ImageContent, SendGroup
+from ...work_card import build_work
 
 
 class DouyinCommentService(CommentCardService):
@@ -46,7 +47,12 @@ class DouyinCommentService(CommentCardService):
         *,
         kind: str = "video",
         cover: str | None = None,
+        **work,
     ):
+        """
+        Args:
+            work: 封面下方的作者和数据, 见 build_work
+        """
         preserve_order = any(isinstance(c, DynamicContent) for c in contents)
         if not self.enabled or not self.limit:
             return (
@@ -59,8 +65,15 @@ class DouyinCommentService(CommentCardService):
             async with self._lock:
                 return await self._fetch_comments(vid, kind=kind)
 
-        task = self.start(vid, title=title, author=author, cover=cover, fetch=fetch)
-        comments = [ImageContent(task)]
+        task = self.start(
+            vid,
+            title=title,
+            author=author,
+            cover=cover,
+            fetch=fetch,
+            work=build_work(self.parser, contents, **work),
+        )
+        comments = [ImageContent(task, standalone=True)]
         if self.merge:
             return [
                 SendGroup(

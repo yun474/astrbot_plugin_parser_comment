@@ -11,6 +11,7 @@ from pathlib import Path
 from markupsafe import Markup, escape
 
 from ...html_render import HtmlRenderer, image_data_uri
+from ...work_card import load_picture
 from .common import fmt_count, fmt_relative_time
 
 
@@ -65,10 +66,25 @@ class BiliCommentRenderer:
         total: int,
         cover_path: Path | None,
         kind: str = "视频",
+        work: dict | None = None,
     ) -> Path:
+        """
+        Args:
+            work: 作品信息, 见 build_work; 给了就在顶部放大封面, 不给只放小缩略图
+        """
         context = await asyncio.to_thread(
             self._context, comments, title, up_name, total, cover_path, kind
         )
+        if work:
+            cover, avatar = await asyncio.gather(
+                load_picture(cover_path), load_picture(work["avatar"])
+            )
+            context |= {
+                "cover_tall": bool(cover and cover[1]),
+                "author": up_name,
+                "footer": "bilibili",
+                "work": {**work, "avatar": avatar and avatar[0]},
+            }
         return await self.html.render(self.TEMPLATE, context, out_path)
 
     def _context(

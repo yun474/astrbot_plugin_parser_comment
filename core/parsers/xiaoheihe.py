@@ -259,7 +259,18 @@ class XiaoheiheParser(BaseParser):
             return parse_comments(link, comment_groups)
 
         if comment_groups:
-            self.comment_service.attach(result, link_id, fetch_comments)
+            self.comment_service.attach(
+                result,
+                link_id,
+                fetch_comments,
+                stats=[
+                    ("view", "浏览", link.get("click")),
+                    ("like", "点赞", link.get("link_award_num")),
+                    ("favorite", "收藏", link.get("favour_count")),
+                    ("share", "转发", link.get("forward_num")),
+                    ("reply", "评论", link.get("comment_num")),
+                ],
+            )
         return result
 
     async def _fetch_link(self, link_id: str) -> tuple[dict[str, Any], list]:

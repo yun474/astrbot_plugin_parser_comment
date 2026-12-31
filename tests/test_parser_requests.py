@@ -158,15 +158,48 @@ def test_acfun_picks_quality_by_height(load, heights, expected):
     info = {
         "title": "t",
         "description": "一\r<br/>A&amp;amp;B",
-        "currentVideoInfo": {"ksPlayJson": play},
+        "viewCount": 12345,
+        "bananaCount": 6,
+        "currentVideoInfo": {"ksPlayJson": play, "durationMillis": 140800},
     }
     page = json.dumps(json.dumps(info, ensure_ascii=False), ensure_ascii=False)[1:-1]
     response = Response()
     response.text = AsyncMock(return_value=f"window.videoInfo ={page}</script>")
     parser._session = SimpleNamespace(get=Mock(return_value=response), closed=False)
-    url, _, description, *_ = asyncio.run(parser.parse_video_info("https://a"))
+    url, _, description, *rest = asyncio.run(parser.parse_video_info("https://a"))
     assert url == f"u{expected}"
     assert description == "一\nA&B"
+    assert rest[-2] == 140.8
+    stats = {label: value for _, label, value in rest[-1]}
+    assert (stats["播放"], stats["香蕉"], stats["弹幕"]) == (12345, 6, None)
+
+
+def test_kuaishou_duration_is_converted_to_seconds(load):
+    module = load("kuaishou")
+    parser = object.__new__(module.KuaiShouParser)
+    parser.headers = parser.ios_headers = {}
+    parser.get_redirect_url = AsyncMock(return_value="https://a/fw/photo/3x")
+    photo = {
+        "caption": "标题",
+        "timestamp": 1798363522000,
+        "duration": 11180,
+        "viewCount": 5,
+        "mainMvUrls": [{"cdn": "c", "url": "https://v"}],
+    }
+    state = json.dumps({"k": {"result": 1, "photo": photo}})
+    response = Response()
+    response.text = AsyncMock(return_value=f"window.INIT_STATE = {state}</script>")
+    parser._session = SimpleNamespace(get=Mock(return_value=response), closed=False)
+    parser.cfg = SimpleNamespace(proxy=None)
+    parser.downloader = SimpleNamespace(
+        download_img=Mock(), download_video=Mock(return_value=None)
+    )
+    parser.comment_service = SimpleNamespace(attach=Mock())
+    _, searched = parser.search_url("https://v.kuaishou.com/abc")
+    result = asyncio.run(parser._parse_v_kuaishou(searched))
+    assert result.contents[0].duration == 11.18
+    stats = parser.comment_service.attach.call_args.kwargs["stats"]
+    assert stats[0] == ("play", "播放", 5)
 
 
 def test_unexpected_error_becomes_readable_message(load):

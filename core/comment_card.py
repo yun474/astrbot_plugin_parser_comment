@@ -1,4 +1,4 @@
-"""各平台共用的评论区卡片: 顶部放作品缩略图和标题, 下面是热门评论
+"""各平台共用的评论区卡片: 顶部放作品大封面、作者和互动数据, 下面是热门评论
 
 平台只需要提供取评论的函数, 返回 (评论列表, 评论总数)。评论用 make_comment() 构造。
 """
@@ -9,14 +9,13 @@ import asyncio
 import hashlib
 import json
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from time import monotonic
 
 from astrbot.api import logger
-from PIL import Image
 
 from .comment_utils import CommentImageCache, download_comment_assets
 from .data import GraphicsContent, ImageContent, SendGroup, VideoContent
@@ -24,6 +23,7 @@ from .exception import DownloadLimitException
 from .html_render import image_data_uri
 from .translate import translate
 from .utils import stable_url
+from .work_card import COVER_TIMEOUT, Stat, build_work, load_picture
 
 Comments = tuple[list[dict], int]
 
@@ -118,7 +118,7 @@ def make_comment(
 
 
 def pick_cover(contents) -> Path | asyncio.Task | None:
-    """从作品媒体里挑一张当缩略图"""
+    """从作品媒体里挑一张当封面"""
     for cont in contents:
         if isinstance(cont, VideoContent) and cont.cover is not None:
             return cont.cover
@@ -131,7 +131,7 @@ class CommentCardService:
     """取评论、下载配图、渲染成图, 全程在后台任务里完成, 失败只跳过评论区"""
 
     TEMPLATE = "comments.html"
-    CARD_VERSION = 3
+    CARD_VERSION = 4
     """改动卡片版式时递增, 让旧缓存失效"""
     FETCH_TIMEOUT = 20
 
@@ -158,12 +158,24 @@ class CommentCardService:
         referer = headers.get("referer") or headers.get("Referer")
         return {"Referer": referer} if referer else {}
 
-    def attach(self, result, cid, fetch: Callable[[], Awaitable[Comments]]):
+    def attach(
+        self,
+        result,
+        cid,
+        fetch: Callable[[], Awaitable[Comments]],
+        *,
+        stats: Sequence[Stat] = (),
+        title: str = "",
+        compact: bool = False,
+    ):
         """给解析结果附上评论区图片, 返回同一个 result
 
         Args:
             cid: 作品 ID, 用于缓存
             fetch: 取评论的异步函数
+            stats: 作品的播放、点赞等数据
+            title: 卡片标题, 留空用作品标题或正文
+            compact: 顶部只放缩略图和标题, 给已经单独发过作品卡片的平台用
         """
         if not self.enabled or not self.limit:
             return result
@@ -173,14 +185,27 @@ class CommentCardService:
         ]
         task = self.start(
             str(cid),
-            title=(result.title or result.text or "").strip()
+            title=(title or result.title or result.text or "").strip()
             or f"{self.platform.display_name}作品",
             author=result.author.name if result.author else "",
             cover=pick_cover(contents),
             fetch=fetch,
+            work=None
+            if compact
+            else build_work(
+                self.parser,
+                contents,
+                avatar=result.author.avatar if result.author else None,
+                timestamp=result.timestamp,
+                stats=stats,
+            ),
         )
         result.extra_groups.append(
-            SendGroup([ImageContent(task)], force_merge=True, render_card=False)
+            SendGroup(
+                [ImageContent(task, standalone=True)],
+                force_merge=True,
+                render_card=False,
+            )
         )
         return result
 
@@ -192,12 +217,12 @@ class CommentCardService:
         task.add_done_callback(lambda t: t.cancelled() or t.exception())
         return task
 
-    async def _build(self, cid: str, *, title, author, cover, fetch) -> Path:
+    async def _build(self, cid: str, *, title, author, cover, fetch, work=None) -> Path:
         try:
             return await self.image_cache.get(
                 (cid, title, author, self.limit, self.show_replies),
                 lambda: self._render(
-                    cid, title=title, author=author, cover=cover, fetch=fetch
+                    cid, title=title, author=author, cover=cover, fetch=fetch, work=work
                 ),
             )
         except DownloadLimitException:
@@ -208,7 +233,9 @@ class CommentCardService:
             )
             raise DownloadLimitException(f"{self.label}区暂不可用") from e
 
-    async def _render(self, cid: str, *, title, author, cover, fetch) -> Path:
+    async def _render(
+        self, cid: str, *, title, author, cover, fetch, work=None
+    ) -> Path:
         started = monotonic()
         stage = "获取评论"
         try:
@@ -224,6 +251,7 @@ class CommentCardService:
                     title,
                     author,
                     bool(cover),
+                    work and [work["date"], work["duration"], work["stats"]],
                     total,
                     [self._seed_comment(c) for c in comments],
                 ],
@@ -239,15 +267,17 @@ class CommentCardService:
             if self.image_cache.is_cached(path):
                 return path
             stage = "下载配图"
-            cover_uri = (
-                await asyncio.gather(
-                    self._load_cover(cover), self._attach_assets(comments)
-                )
-            )[0]
+            cover_uri, avatar, _ = await asyncio.gather(
+                self._load_cover(cover),
+                load_picture(work and work["avatar"]),
+                self._attach_assets(comments),
+            )
+            if work:
+                work = {**work, "avatar": avatar and avatar[0]}
             stage = "截图"
             return await self.parser.html_renderer.render(
                 self.TEMPLATE,
-                self.build_context(title, author, cover_uri, comments, total),
+                self.build_context(title, author, cover_uri, comments, total, work),
                 path,
             )
         finally:
@@ -269,7 +299,7 @@ class CommentCardService:
                 comment["replies"] = []
         return comments
 
-    def build_context(self, title, author, cover, comments, total) -> dict:
+    def build_context(self, title, author, cover, comments, total, work=None) -> dict:
         return {
             "width": 720,
             "style": self.style,
@@ -279,6 +309,7 @@ class CommentCardService:
             "author": author,
             "cover": cover and cover[0],
             "cover_tall": bool(cover and cover[1]),
+            "work": work,
             "total": total,
             "comments": comments,
             "show_replies": self.show_replies,
@@ -296,25 +327,11 @@ class CommentCardService:
         }
 
     async def _load_cover(self, cover) -> tuple[str, bool] | None:
-        """返回 (缩略图, 是否竖图), 没有封面或下载失败时返回 None"""
-        if not cover:
-            return None
-        try:
-            if isinstance(cover, str):
-                cover = self._download(cover)
-            if not isinstance(cover, Path):
-                # 封面同时是正文图片的下载任务, 这里超时不能把它一起取消
-                cover = await asyncio.wait_for(asyncio.shield(cover), 10)
-            return await asyncio.to_thread(self._thumbnail, cover)
-        except Exception:  # noqa: BLE001 - 没有缩略图不影响评论
-            return None
-
-    @staticmethod
-    def _thumbnail(path: Path) -> tuple[str, bool] | None:
-        with Image.open(path) as img:
-            tall = img.height > img.width
-        uri = image_data_uri(path)
-        return (uri, tall) if uri else None
+        """平台给的是链接时先下载, 其余直接等正文的下载任务"""
+        return await load_picture(
+            self._download(cover) if cover and isinstance(cover, str) else cover,
+            COVER_TIMEOUT,
+        )
 
     def _download(self, url: str):
         return self.parser.downloader.download_img(

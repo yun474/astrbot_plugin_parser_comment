@@ -437,6 +437,12 @@ class PluginConfig(ConfigNode):
                 box.update({key: config[key] for key in keys if key in config})
             config["config_version"] = 1
             changed = True
+        if config["config_version"] < 2:
+            # 拼图阈值的默认值从 4 改为 2, 没有手动调过的跟着换成新默认值
+            if config["mode"].get("image_merge_threshold") == 4:
+                config["mode"]["image_merge_threshold"] = 2
+            config["config_version"] = 2
+            changed = True
         for item in config.get("parsers_template") or []:
             changed |= regroup(item, ParserItem._GROUPS)
         return changed

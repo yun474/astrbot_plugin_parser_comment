@@ -66,10 +66,17 @@ class TapTapParser(BaseParser):
             avatar=user.get("avatar"),
             timestamp=moment.get("publish_time") or moment.get("created_time"),
         )
+        stat = moment.get("stat") or {}
         return self.comment_service.attach(
             result,
             moment_id,
             lambda: taptap_comments.fetch(self, moment_id, user.get("id")),
+            stats=[
+                ("view", "浏览", stat.get("pv_total")),
+                ("play", "播放", stat.get("play_total")),
+                ("like", "点赞", stat.get("ups")),
+                ("reply", "评论", stat.get("comments")),
+            ],
         )
 
     async def _video(self, video_id: str) -> Part:

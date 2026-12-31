@@ -168,6 +168,7 @@ class BiliCommentService:
         video_title: str,
         video_cover: str | None,
         up_name: str = "",
+        work: dict | None = None,
     ) -> list[ImageContent]:
         if not self.enabled or self.comment_limit <= 0:
             return []
@@ -179,11 +180,12 @@ class BiliCommentService:
                 video_title=video_title,
                 video_cover=video_cover,
                 up_name=up_name,
+                work=work,
             ),
             name=f"bili_comment_render_{oid}",
         )
         task.add_done_callback(lambda t: t.cancelled() or t.exception())
-        return [ImageContent(task)]
+        return [ImageContent(task, standalone=True)]
 
     @staticmethod
     def _normalise_url(url: str | None) -> str | None:
@@ -488,6 +490,7 @@ class BiliCommentService:
         video_title: str,
         video_cover: str | None,
         up_name: str,
+        work: dict | None = None,
     ) -> Path:
         try:
             return await self.image_cache.get(
@@ -506,6 +509,7 @@ class BiliCommentService:
                     video_title=video_title,
                     video_cover=video_cover,
                     up_name=up_name,
+                    work=work,
                 ),
             )
         except DownloadLimitException:
@@ -517,7 +521,7 @@ class BiliCommentService:
             raise DownloadLimitException("评论区渲染失败") from e
 
     async def _render_comment_image(
-        self, oid, type_, *, video_title, video_cover, up_name
+        self, oid, type_, *, video_title, video_cover, up_name, work=None
     ) -> Path:
         started = monotonic()
         stage = "获取评论"
@@ -531,12 +535,13 @@ class BiliCommentService:
             # 包含正文和页面信息，避免编辑评论、标题或切换楼中楼后误用旧图。
             seed = json.dumps(
                 [
-                    2,
+                    3,
                     oid,
                     type_,
                     video_title,
                     video_cover,
                     up_name,
+                    work and [work["date"], work["duration"], work["stats"]],
                     total,
                     [asdict(c) for c in comments],
                 ],
@@ -562,6 +567,7 @@ class BiliCommentService:
                 total=total,
                 cover_path=cover_path,
                 kind=self.KIND_NAMES.get(type_, "动态"),
+                work=work,
             )
             logger.debug(
                 f"[Bilibili-comments] {oid} 获取 {fetched - started:.2f}s / "

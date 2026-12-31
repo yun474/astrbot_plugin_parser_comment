@@ -98,7 +98,8 @@ class VideoContent(MediaContent):
 class ImageContent(MediaContent):
     """图片内容"""
 
-    pass
+    standalone: bool = False
+    """评论区等卡片图, 始终单独发送, 不参与图集拼图"""
 
 
 @dataclass(repr=False, slots=True, init=False)

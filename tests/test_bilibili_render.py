@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 import pytest
+from PIL import Image
 from stubs import install_stubs
 
 
@@ -25,6 +26,7 @@ def bili(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setitem(sys.modules, "core.parsers.bilibili", bilibili_pkg)
     for name in (
         "core.html_render",
+        "core.work_card",
         "core.parsers.bilibili.common",
         "core.parsers.bilibili.video",
         "core.parsers.bilibili.poster",
@@ -254,6 +256,32 @@ def test_comment_context_and_render(bili, monkeypatch, tmp_path):
     # 真正把模板跑一遍, 确认没有语法问题
     page = bili.html_render.TEMPLATES.get_template(template).render(context)
     assert "共 5 条回复" in page and "楼中楼" in page
+    assert 'class="hero' not in page
+
+    # 动态、图文带上作品信息时换成大封面
+    cover = tmp_path / "cover.png"
+    Image.new("RGB", (300, 600), "red").save(cover)
+    work = {
+        "avatar": None,
+        "date": "2026-12-30 12:00",
+        "duration": "",
+        "stats": [("like", "点赞", "1.2万")],
+    }
+    asyncio.run(
+        renderer.render(
+            tmp_path / "d.jpg",
+            [root],
+            title="动态正文",
+            up_name="up",
+            total=757,
+            cover_path=cover,
+            kind="动态",
+            work=work,
+        )
+    )
+    page = bili.html_render.TEMPLATES.get_template(template).render(html.calls[1][1])
+    order = [page.index(s) for s in ('class="hero tall"', "动态正文", "1.2万", "评论</span>")]
+    assert order == sorted(order)
 
 
 def test_poster_context(bili, tmp_path):

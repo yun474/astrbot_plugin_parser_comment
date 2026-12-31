@@ -20,6 +20,8 @@ MAX_PAGE = 10
 """往后翻要逐页请求站点, 限制页数以免触发风控"""
 MAX_PICKS = 3
 """一次最多选几条, 免得刷屏"""
+OFFICIAL_MAX_PICKS = 2
+"""官 Bot 对同一条消息最多回复 5 次: 等待提示 1 条, 每个作品通常 2 条"""
 
 _PICK = re.compile(r"\d{1,2}(?:[\s,，、]+\d{1,2})*")
 _JUMP = re.compile(r"(?:第\s*(\d{1,2})\s*页|页\s*(\d{1,2}))")
@@ -68,6 +70,11 @@ class SearchSession:
     def touch(self) -> None:
         self.expires = time.monotonic() + WAIT_SECONDS
 
+    def hint(self, mention: bool) -> str:
+        """结果下方的操作提示, mention: 官 Bot 在群里只收得到 @ 它的消息"""
+        reply = "@我并回复" if mention else "回复"
+        return f"{WAIT_SECONDS} 秒内{reply}编号即可解析，{reply}「下一页」继续翻"
+
     @property
     def first_index(self) -> int:
         """本页第一条的编号, 编号跨页连续"""
@@ -107,4 +114,4 @@ class SearchDesk:
         numbers = dict.fromkeys(int(n) for n in re.findall(r"\d+", text))
         picks = [session.items[n - 1] for n in numbers if 0 < n <= len(session.items)]
         # 编号对不上多半是在聊别的
-        return (session, picks[:MAX_PICKS]) if len(picks) == len(numbers) else None
+        return (session, picks) if len(picks) == len(numbers) else None

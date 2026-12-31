@@ -18,7 +18,7 @@ def load(monkeypatch):
     install_stubs(monkeypatch)
     for name in [n for n in sys.modules if n.startswith("core.parsers.comments")]:
         monkeypatch.delitem(sys.modules, name)
-    for name in ("core.html_render", "core.comment_card"):
+    for name in ("core.html_render", "core.work_card", "core.comment_card"):
         monkeypatch.delitem(sys.modules, name, raising=False)
     return importlib.import_module
 
@@ -190,6 +190,32 @@ def test_attach_uses_result_media_as_cover_and_keeps_contents(load, tmp_path):
         assert not off.attach(data.ParseResult(service.platform), 1, fetch).extra_groups
 
     asyncio.run(run())
+
+
+def test_work_header_shows_duration_date_and_nonzero_stats(load, tmp_path):
+    _, service = make_service(load, tmp_path)
+    data = load("core.data")
+    work = load("core.work_card").build_work(
+        service.parser,
+        [data.VideoContent(tmp_path / "v.mp4", duration=3671.4)],
+        timestamp=1798363522,
+        stats=[
+            ("play", "播放", 12345),
+            ("like", "点赞", "100万+"),
+            ("share", "分享", 0),
+            ("reply", "评论", None),
+        ],
+    )
+    assert work["duration"] == "1:01:11" and work["date"] == "2026-12-27 09:25"
+    assert work["stats"] == [("play", "播放", "1.2万"), ("like", "点赞", "100万+")]
+
+    template = load("core.html_render").TEMPLATES.get_template("comments.html")
+    cover = ("data:cover", True)
+    page = template.render(service.build_context("标题", "作者", cover, [], 0, work))
+    assert 'class="hero tall"' in page and "1:01:11" in page and "100万+" in page
+    # 已有作品卡片的平台仍是小缩略图
+    page = template.render(service.build_context("标题", "作者", cover, [], 0))
+    assert 'class="hero' not in page and "作者 · 微博评论区" in page
 
 
 def test_comment_timeout_does_not_cancel_shared_cover_download(load, tmp_path):

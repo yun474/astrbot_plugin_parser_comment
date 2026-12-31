@@ -13,6 +13,7 @@ from ...config import PluginConfig
 from ...data import ImageContent, MediaContent, Platform, SendGroup, TextContent
 from ...exception import DownloadException, DurationLimitException
 from ...live_photo import GalleryItem, build_gallery
+from ...work_card import build_work
 from ..base import (
     BaseParser,
     Downloader,
@@ -377,20 +378,43 @@ class BilibiliParser(BaseParser):
             contents=contents,
         )
         return self._with_comments(
-            result, dynamic_info.basic, next(iter(dynamic_info.image_urls), None)
+            result,
+            dynamic_info.basic,
+            next(iter(dynamic_info.image_urls), None),
+            dynamic_info.modules.module_stat,
         )
 
-    def _with_comments(self, result, basic: dict | None, cover: str | None):
+    def _with_comments(
+        self, result, basic: dict | None, cover: str | None, stat: dict | None
+    ):
         """给动态、图文、专栏附上评论区; basic 里带着评论区的编号和类型"""
         basic = basic or {}
         oid, type_ = basic.get("comment_id_str"), basic.get("comment_type")
         if oid and type_:
+            stat = stat or {}
+            work = build_work(
+                self,
+                result.contents,
+                avatar=result.author.avatar if result.author else None,
+                timestamp=result.timestamp,
+                stats=[
+                    (icon, label, (stat.get(key) or {}).get("count"))
+                    for icon, label, key in (
+                        ("like", "点赞", "like"),
+                        ("coin", "投币", "coin"),
+                        ("favorite", "收藏", "favorite"),
+                        ("share", "转发", "forward"),
+                        ("reply", "评论", "comment"),
+                    )
+                ],
+            )
             images = self.comment_service.build_comment_image_content(
                 int(oid),
                 int(type_),
                 video_title=(result.title or result.text or "动态")[:80],
                 video_cover=cover,
                 up_name=result.author.name if result.author else "",
+                work=work,
             )
             if images:
                 result.extra_groups.append(
@@ -468,7 +492,7 @@ class BilibiliParser(BaseParser):
             text=current_text.strip(),
         )
         basic = (opus_info.get("item") or {}).get("basic")
-        return self._with_comments(result, basic, cover_url)
+        return self._with_comments(result, basic, cover_url, opus_data.stat)
 
     async def parse_live(self, room_id: int):
         """解析直播信息

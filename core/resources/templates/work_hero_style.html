@@ -1,0 +1,18 @@
+.hero { position: relative; background: #000; overflow: hidden; }
+.hero .main { display: block; width: 100%; max-height: 520px; object-fit: cover; position: relative; }
+.hero.tall { height: 520px; }
+.hero.tall .main { height: 100%; object-fit: contain; }
+.hero.tall .blur { position: absolute; inset: -40px; width: calc(100% + 80px); height: calc(100% + 80px); object-fit: cover; filter: blur(24px) brightness(.6); }
+.hero .logo { position: absolute; left: 12px; top: 12px; background: rgba(255,255,255,.92); color: var(--brand); font-size: 13px; font-weight: 700; line-height: 20px; padding: 1px 9px; border-radius: 4px; }
+.hero .dur { position: absolute; right: 12px; bottom: 12px; background: rgba(0,0,0,.65); color: #fff; font-size: 13px; line-height: 20px; padding: 1px 8px; border-radius: 4px; }
+.wbody { padding: 18px 20px 0; }
+.wbody .wtitle { font-size: 21px; font-weight: 600; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; word-break: break-word; }
+.up { display: flex; align-items: center; gap: 12px; margin-top: 14px; }
+.up .avatar, .up .avatar-fallback { width: 44px; height: 44px; font-size: 18px; }
+.up .name { font-size: 15px; font-weight: 600; color: var(--brand); }
+.up .meta { font-size: 12px; color: var(--text3); margin-top: 2px; }
+.stats { display: flex; justify-content: space-around; margin-top: 16px; padding: 12px 4px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.stat { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 60px; }
+.stat .num { display: flex; align-items: center; gap: 4px; font-size: 14px; font-weight: 500; }
+.stat .icon { width: 20px; height: 20px; color: var(--text2); }
+.stat .label { font-size: 11px; color: var(--text3); }

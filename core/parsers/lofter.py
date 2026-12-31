@@ -71,8 +71,18 @@ class LofterParser(BaseParser):
             avatar=blog.get("bigAvaImg"),
             timestamp=int(post.get("publishTime") or 0) // 1000 or None,
         )
+        count = post.get("postCount") or {}
         return self.comment_service.attach(
-            result, post_id, lambda: lofter_comments.fetch(self, blog_id, post_id)
+            result,
+            post_id,
+            lambda: lofter_comments.fetch(self, blog_id, post_id),
+            stats=[
+                ("play", "播放", _loads(post.get("embed"), {}).get("playCount")),
+                ("like", "喜欢", count.get("favoriteCount")),
+                ("share", "推荐", count.get("shareCount")),
+                ("favorite", "收藏", count.get("subscribeCount")),
+                ("reply", "评论", count.get("responseCount")),
+            ],
         )
 
     def _parts(self, post: dict) -> list[Part]:

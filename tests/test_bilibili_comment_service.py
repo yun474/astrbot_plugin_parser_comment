@@ -33,6 +33,7 @@ def comment_module(monkeypatch: pytest.MonkeyPatch):
 
     data_module = types.ModuleType("core.data")
     data_module.ImageContent = type("ImageContent", (), {})
+    data_module.VideoContent = type("VideoContent", (), {})
 
     exception_module = types.ModuleType("core.exception")
     exception_module.ParseException = type("ParseException", (Exception,), {})
@@ -69,6 +70,7 @@ def comment_module(monkeypatch: pytest.MonkeyPatch):
     for name in (
         "core.utils",
         "core.html_render",
+        "core.work_card",
         "core.parsers.bilibili.common",
         "core.parsers.bilibili.web",
         "core.parsers.bilibili.comment_renderer",

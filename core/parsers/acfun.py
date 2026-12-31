@@ -18,6 +18,7 @@ from ..download import Downloader
 from ..exception import DownloadException, ParseException
 from ..utils import safe_unlink
 from ._post import pick_video
+from ..work_card import Stat
 from .base import BaseParser, Platform, handle
 from .comments import acfun as acfun_comments
 
@@ -47,6 +48,8 @@ class AcfunParser(BaseParser):
             author,
             upload_time,
             cover_url,
+            duration,
+            stats,
         ) = await self.parse_video_info(url)
         author = self.create_author(author) if author else None
 
@@ -65,10 +68,10 @@ class AcfunParser(BaseParser):
             text=text,
             author=author,
             timestamp=timestamp,
-            contents=[self.create_video_content(video_task, cover_url)],
+            contents=[self.create_video_content(video_task, cover_url, duration)],
         )
         return self.comment_service.attach(
-            result, acid, lambda: acfun_comments.fetch(self, acid)
+            result, acid, lambda: acfun_comments.fetch(self, acid), stats=stats
         )
 
     @handle(
@@ -82,14 +85,15 @@ class AcfunParser(BaseParser):
 
     async def parse_video_info(
         self, url: str
-    ) -> tuple[str, str, str, str, str, str | None]:
+    ) -> tuple[str, str, str, str, str, str | None, float, list[Stat]]:
         """解析acfun链接获取详细信息
 
         Args:
             url (str): 链接
 
         Returns:
-            tuple: (m3u8_url, title, description, author, upload_time, cover_url)
+            tuple: (m3u8_url, title, description, author, upload_time, cover_url,
+                duration, stats)
         """
 
         # 拼接查询参数
@@ -126,7 +130,26 @@ class AcfunParser(BaseParser):
         m3u8_url = stream["url"]
 
         cover_url = video_info.get("coverUrl") or None
-        return m3u8_url, title, description, author, upload_time, cover_url
+        duration = (video_info["currentVideoInfo"].get("durationMillis") or 0) / 1000
+        stats: list[Stat] = [
+            ("play", "播放", video_info.get("viewCount")),
+            ("danmaku", "弹幕", video_info.get("danmakuCount")),
+            ("like", "点赞", video_info.get("likeCount")),
+            ("coin", "香蕉", video_info.get("bananaCount")),
+            ("favorite", "收藏", video_info.get("stowCount")),
+            ("share", "分享", video_info.get("shareCount")),
+            ("reply", "评论", video_info.get("commentCount")),
+        ]
+        return (
+            m3u8_url,
+            title,
+            description,
+            author,
+            upload_time,
+            cover_url,
+            duration,
+            stats,
+        )
 
     async def download_video(self, m3u8s_url: str, acid: int) -> Path:
         """下载acfun视频

@@ -73,14 +73,14 @@
             },
             "image_merge_threshold": {
                 "description": "图集拼图阈值",
-                "hint": "只在官 Bot 模式和 LLM 工具模式下生效。一条结果的图片超过这个数量时，从上到下拼成长图发送，画质不变。设为 0 关闭",
+                "hint": "只在官 Bot 模式和 LLM 工具模式下生效。一条结果的图片超过这个数量时，不论尺寸，从上到下拼成一张长图发送；评论区图片始终单独发。设为 0 关闭",
                 "type": "int",
                 "slider": {
                     "min": 0,
                     "max": 20,
                     "step": 1
                 },
-                "default": 4
+                "default": 2
             }
         }
     },
@@ -1619,7 +1619,7 @@
     "image_merge_threshold": {
         "description": "旧版配置，已移到“机器人模式”",
         "type": "int",
-        "default": 4,
+        "default": 2,
         "invisible": true
     },
     "forward_threshold": {
