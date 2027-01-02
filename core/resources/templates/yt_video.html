@@ -47,6 +47,11 @@
 .foot { display: flex; align-items: center; justify-content: space-between; padding: 10px 20px; border-top: 1px solid var(--line); color: var(--text2); font-size: 12px; }
 .yt-logo { display: flex; align-items: center; gap: 3px; color: var(--text1); font-size: 16px; font-weight: 700; letter-spacing: -.6px; }
 .yt-logo svg { width: 25px; height: 18px; }
+{% if comment_section %}
+:root { --brand: {{ comment_section.style.brand }}; --soft: {{ comment_section.style.brand_soft }}; }
+.card ~ .card { margin-top: 12px; }
+{% include "comment_list_style.html" %}
+{% endif %}
 {% endblock %}
 {% block body %}
 {% include "bili_icons.html" %}
@@ -82,4 +87,9 @@
     <span>{{ url }}</span>
   </div>
 </div>
+{% if comment_section %}
+{% set style, footer, total = comment_section.style, comment_section.footer, comment_section.total %}
+{% set comments, show_replies = comment_section.comments, comment_section.show_replies %}
+<div class="card">{% include "comment_list.html" %}</div>
+{% endif %}
 {% endblock %}

@@ -1,4 +1,4 @@
-"""小红书笔记卡片: 首图 + 作者 + 标题 + 正文 + 互动数据, 热评接在下面; 视频笔记只渲染热评"""
+"""小红书笔记卡片: 首图 + 作者 + 标题 + 正文 + 互动数据, 热评接在下面"""
 
 from __future__ import annotations
 
@@ -15,7 +15,8 @@ from ...comment_utils import download_comment_assets
 from ...data import Author, ImageContent
 from ...exception import DownloadLimitException
 from ...html_render import image_data_uri
-from ..bilibili.common import fmt_relative_time, settle_path
+from ...work_card import LEADING_COVER_TIMEOUT
+from ..bilibili.common import fmt_duration, fmt_relative_time, settle_path
 from .model import Comment, Note, NotePage
 
 
@@ -34,22 +35,21 @@ class XHSCardRenderer:
         comments: list[Comment],
         author: Author,
         *,
-        show_note: bool,
-        cover: Task[Path] | None = None,
+        cover: Path | Task[Path] | None = None,
     ) -> ImageContent:
         """后台渲染, 不拖住图集和视频的下载"""
         task = asyncio.create_task(
-            self._render(page, comments, author, show_note, cover),
+            self._render(page, comments, author, cover),
             name=f"xhs_card_{page.noteData.noteId}",
         )
         task.add_done_callback(lambda t: t.cancelled() or t.exception())
         return ImageContent(task)
 
-    async def _render(self, page, comments, author, show_note, cover) -> Path:
+    async def _render(self, page, comments, author, cover) -> Path:
         note = page.noteData
         try:
             cover_path, avatar_path, assets = await asyncio.gather(
-                settle_path(cover),
+                settle_path(cover, LEADING_COVER_TIMEOUT),
                 settle_path(author.avatar),
                 self._download_assets(comments),
             )
@@ -60,11 +60,9 @@ class XHSCardRenderer:
                 cover_path,
                 avatar_path,
                 assets,
-                show_note,
             )
-            kind = "note" if show_note else "comments"
             return await self.parser.html_renderer.render_cached(
-                self.TEMPLATE, context, f"xhs_{kind}_{note.noteId}"
+                self.TEMPLATE, context, f"xhs_note_{note.noteId}"
             )
         except Exception as e:
             logger.warning(
@@ -90,15 +88,11 @@ class XHSCardRenderer:
         ]
         return await download_comment_assets(urls, download)
 
-    def _context(self, page, comments, cover_path, avatar_path, assets, show_note):
+    def _context(self, page, comments, cover_path, avatar_path, assets):
         note = page.noteData
         return {
             "width": self.WIDTH,
-            "note": self._note_context(note, cover_path, avatar_path)
-            if show_note
-            else None,
-            "title": note.title or self._TOPIC_RE.sub(r"#\1", note.desc).split("\n")[0],
-            "author": note.user.nickName,
+            "note": self._note_context(note, cover_path, avatar_path),
             "total": page.commentData.commentCount,
             "comments": [
                 self._comment_context(c, note.user.userId, assets) for c in comments
@@ -118,6 +112,9 @@ class XHSCardRenderer:
             else "",
             "cover": image_data_uri(cover_path),
             "image_count": len(note.imageList),
+            "duration": fmt_duration(note.video.duration)
+            if note.video and note.video.duration
+            else "",
             "title": note.title,
             "desc": self._desc_html(note.desc),
             "stats": [

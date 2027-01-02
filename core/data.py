@@ -1,5 +1,6 @@
 import hashlib
 from asyncio import Task
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -220,6 +221,10 @@ class ParseResult:
     """转发的内容"""
     card: Path | Task[Path] | None = None
     """解析器自带的预览卡片 (如 B站海报), 有则替代默认渲染的卡片"""
+    native_translate: Callable[[int, str], Awaitable[str | None]] | None = None
+    """平台自带的翻译, 见 core.translate.Native; 0 是标题, 1 是正文"""
+    send_failed: bool = False
+    """有媒体没能发出去, 由发送器标记"""
     _resource_id: str | None = field(init=False, repr=False)
     """资源 ID"""
 
@@ -315,7 +320,9 @@ class ParseResult:
         object.__setattr__(self, "_resource_id", None)
 
     def has_failed_media(self) -> bool:
-        """作品自身 (含转发内容) 是否有下载失败的媒体"""
+        """是否有媒体没发出去: 作品自身 (含转发内容) 下载失败, 或发送失败"""
+        if self.send_failed:
+            return True
         contents = [*self.contents, *(self.repost.contents if self.repost else ())]
         return any(content.failed for content in contents)
 

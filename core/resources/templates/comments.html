@@ -2,7 +2,6 @@
 {% block style %}
 :root { --brand: {{ style.brand }}; --soft: {{ style.brand_soft }}; }
 .head { padding: 16px 20px 0; }
-.head.plain { padding-top: 4px; }
 .work { display: flex; gap: 12px; align-items: center; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
 .work img { width: 96px; height: 60px; border-radius: 6px; object-fit: cover; flex: none; background: var(--bg2); }
 .work img.tall { width: 60px; height: 80px; }
@@ -12,73 +11,17 @@
 }
 .work .wmeta { font-size: 12px; color: var(--text3); margin-top: 3px; }
 {% include "work_hero_style.html" %}
-.bar { display: flex; align-items: baseline; gap: 8px; padding: 14px 0 6px; }
-.bar .h { font-size: 20px; font-weight: 600; }
-.bar .count { font-size: 13px; color: var(--text3); }
-.bar .sort { margin-left: auto; font-size: 13px; color: var(--text1); font-weight: 500; }
-.list { padding: 0 20px; }
-.reply { display: flex; gap: 12px; padding: 16px 0 14px; border-bottom: 1px solid var(--line); }
-.reply:last-child { border-bottom: none; }
-.reply > .avatar, .reply > .avatar-fallback { width: 44px; height: 44px; font-size: 18px; margin-top: 2px; }
-.avatar-fallback { background: var(--soft); color: var(--brand); }
-.con { flex: 1; min-width: 0; }
-.user { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 13px; font-weight: 500; color: var(--text2); }
-.tag-op { background: var(--soft); color: var(--brand); font-weight: 600; }
-.tag-pin { border: 1px solid var(--brand); color: var(--brand); line-height: 14px; }
-.text { margin-top: 5px; font-size: 15px; line-height: 1.55; overflow-wrap: anywhere; white-space: pre-wrap; }
-.trans { margin-top: 6px; padding: 6px 10px; border-left: 3px solid var(--brand); background: var(--bg2); border-radius: 0 6px 6px 0; font-size: 14px; line-height: 1.55; color: var(--text2); overflow-wrap: anywhere; white-space: pre-wrap; }
-.emote { width: 21px; height: 21px; vertical-align: -5px; margin: 0 1px; object-fit: contain; }
-.pics { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; }
-.pics img { border-radius: 6px; background: var(--bg2); object-fit: cover; }
-.pics.single img { max-width: 55%; max-height: 360px; }
-.pics.multi img { width: 140px; height: 140px; }
-.info { margin-top: 6px; display: flex; align-items: center; gap: 14px; font-size: 13px; color: var(--text3); }
-.info .like { display: inline-flex; align-items: center; gap: 4px; }
-.info .icon { width: 16px; height: 16px; }
-.tag-liked { color: var(--brand); border: 1px solid var(--brand); line-height: 14px; }
-.subs { margin-top: 10px; padding: 4px 12px; background: var(--bg2); border-radius: 8px; }
-.sub { display: flex; gap: 8px; padding: 7px 0; }
-.sub .avatar, .sub .avatar-fallback { width: 24px; height: 24px; font-size: 11px; margin-top: 1px; }
-.sub .text { font-size: 14px; margin-top: 2px; }
-.sub .trans { font-size: 13px; background: #fff; }
-.sub .info { margin-top: 3px; font-size: 12px; }
-.sub .pics.single img { max-height: 200px; }
-.sub .pics.multi img { width: 90px; height: 90px; }
-.more { font-size: 13px; color: var(--text3); padding: 5px 0 6px; }
-.foot {
-  display: flex; align-items: center; justify-content: space-between;
-  padding: 10px 20px; background: var(--bg2); border-top: 1px solid var(--line);
-  font-size: 12px; color: var(--text3);
-}
+{% include "comment_list_style.html" %}
+.up .avatar-fallback { background: var(--soft); color: var(--brand); }
+.wbody + .comments .bar { padding-top: 18px; }
 {% endblock %}
-{% macro avatar(c) %}
-{% if c.avatar %}<img class="avatar" src="{{ c.avatar }}">{% else %}<div class="avatar-fallback">{{ c.name[:1] }}</div>{% endif %}
-{% endmacro %}
-{% macro body(c) %}
-<div class="user">
-  {% if c.pinned %}<span class="tag tag-pin">置顶</span>{% endif %}
-  <span>{{ c.name }}</span>
-  {% if c.author %}<span class="tag tag-op">{{ style.author_tag }}</span>{% endif %}
-</div>
-{% if c.message %}<div class="text">{% for s in c.segments %}{% if s.image %}<img class="emote" src="{{ s.image }}">{% else %}{{ s.text }}{% endif %}{% endfor %}</div>{% endif %}
-{% if c.translation %}<div class="trans">{{ c.translation }}</div>{% endif %}
-{% if c.pictures %}
-<div class="pics {{ 'single' if c.pictures|length == 1 else 'multi' }}">{% for p in c.pictures %}<img src="{{ p }}">{% endfor %}</div>
-{% endif %}
-<div class="info">
-  {% if c.date %}<span>{{ c.date }}</span>{% endif %}
-  {% if c.location %}<span>{{ c.location }}</span>{% endif %}
-  <span class="like"><svg class="icon"><use href="#{{ 'i-heart-line' if style.heart else 'i-like' }}"/></svg>{{ c.likes|count_text }}</span>
-  {% if c.liked %}<span class="tag tag-liked">{{ style.author_tag }}赞过</span>{% endif %}
-</div>
-{% endmacro %}
 {% block body %}
 {% include "bili_icons.html" %}
 <div class="card">
   {% if work %}{% set heart = style.heart %}{% include "work_hero.html" %}{% endif %}
 
-  <div class="head{% if work %} plain{% endif %}">
-    {% if not work %}
+  {% if not work %}
+  <div class="head">
     <div class="work">
       {% if cover %}<img{% if cover_tall %} class="tall"{% endif %} src="{{ cover }}">{% endif %}
       <div>
@@ -86,30 +29,8 @@
         <div class="wmeta">{% if author %}{{ author }} · {% endif %}{{ platform }}评论区</div>
       </div>
     </div>
-    {% endif %}
-    <div class="bar">
-      <span class="h">评论</span><span class="count">{{ total|count_text }}</span>
-      <span class="sort">热门</span>
-    </div>
   </div>
-  <div class="list">
-    {% for c in comments %}
-    <div class="reply">
-      {{ avatar(c) }}
-      <div class="con">
-        {{ body(c) }}
-        {% if show_replies and (c.replies or c.reply_count) %}
-        <div class="subs">
-          {% for s in c.replies %}
-          <div class="sub">{{ avatar(s) }}<div class="con">{{ body(s) }}</div></div>
-          {% endfor %}
-          {% if c.reply_count > c.replies|length %}<div class="more">共 {{ c.reply_count|count_text }} 条回复</div>{% endif %}
-        </div>
-        {% endif %}
-      </div>
-    </div>
-    {% endfor %}
-  </div>
-  <div class="foot"><span class="brand">{{ footer }}</span><span>展示 {{ comments|length }} 条热门评论</span></div>
+  {% endif %}
+  {% include "comment_list.html" %}
 </div>
 {% endblock %}

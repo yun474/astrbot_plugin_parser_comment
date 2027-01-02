@@ -1,4 +1,4 @@
-"""X 推文卡片: 头像 + 昵称认证 + 正文 + 配图宫格 + 引用推文 + 发布时间 / 浏览 + 互动数据"""
+"""X 推文卡片: 头像 + 昵称认证 + 正文 + 配图宫格 + 引用推文 + 发布时间 / 浏览 + 互动数据, 热评接在下面"""
 
 from __future__ import annotations
 
@@ -15,7 +15,9 @@ from ...data import ImageContent
 from ...exception import DownloadLimitException
 from ...html_render import image_data_uri
 from ...translate import translate
+from ...work_card import LEADING_COVER_TIMEOUT
 from ..bilibili.common import fmt_count, fmt_duration, settle_path
+from ..native_translate import tweet as translate_tweet
 from .model import Tweet
 
 
@@ -32,26 +34,49 @@ class TweetCardRenderer:
         tweet: Tweet,
         avatar: Path | Task[Path] | None,
         previews: dict[str, Task[Path] | None],
+        fetch_comments=None,
     ) -> ImageContent:
-        """previews: 媒体链接 -> 已在下载的图片 / 视频封面任务, 卡片和正文共用"""
+        """
+        Args:
+            previews: 媒体链接 -> 已在下载的图片 / 视频封面任务, 卡片和正文共用
+            fetch_comments: 取评论的异步函数, 不给就只画推文
+        """
         task = asyncio.create_task(
-            self._render(tweet, avatar, previews), name=f"x_card_{tweet.id}"
+            self._render(tweet, avatar, previews, fetch_comments),
+            name=f"x_card_{tweet.id}",
         )
         task.add_done_callback(lambda t: t.cancelled() or t.exception())
         return ImageContent(task)
 
-    async def _render(self, tweet: Tweet, avatar, previews) -> Path:
+    async def _render(self, tweet: Tweet, avatar, previews, fetch_comments) -> Path:
         quote = tweet.quote
         medias = [*tweet.medias, *(quote.medias if quote else [])]
         try:
+            tweets = [tweet, quote] if quote else [tweet]
             translations = asyncio.create_task(
-                translate([tweet.clean_text, quote.clean_text if quote else None])
+                translate(
+                    [t.clean_text for t in tweets],
+                    self.parser.mycfg,
+                    lambda i, target: translate_tweet(
+                        self.parser, tweets[i].id, target
+                    ),
+                )
+            )
+            comments = (
+                asyncio.create_task(
+                    self.parser.comment_service.inline_context(fetch_comments)
+                )
+                if fetch_comments
+                else None
             )
             paths = await asyncio.gather(
                 settle_path(avatar),
                 settle_path(self._download(quote.author.avatar_url) if quote else None),
                 *(
-                    settle_path(previews.get(m.url) or self._download(m.preview_url))
+                    settle_path(
+                        previews.get(m.url) or self._download(m.preview_url),
+                        LEADING_COVER_TIMEOUT,
+                    )
                     for m in medias
                 ),
             )
@@ -59,7 +84,7 @@ class TweetCardRenderer:
                 lambda: [image_data_uri(p) for p in paths]
             )
             srcs = dict(zip((m.url for m in medias), media_uris))
-            translated, quote_translated = await translations
+            translated, *quote_translated = await translations
             context = {
                 "width": self.WIDTH,
                 "tweet": {
@@ -68,10 +93,11 @@ class TweetCardRenderer:
                 },
                 "quote": {
                     **self._tweet_context(quote, quote_avatar_uri, srcs),
-                    "translation": quote_translated,
+                    "translation": quote_translated[0],
                 }
                 if quote
                 else None,
+                **((await comments if comments else None) or {}),
             }
             return await self.parser.html_renderer.render_cached(
                 self.TEMPLATE, context, f"x_tweet_{tweet.id}"

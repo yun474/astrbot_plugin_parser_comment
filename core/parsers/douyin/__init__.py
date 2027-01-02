@@ -295,6 +295,11 @@ class DouyinParser(BaseParser):
                     matched.group(1).strip(), type=RouterData
                 ).video_info_res
                 if reason := res.unavailable_reason:
+                    if res.web_only:
+                        from .web_detail import load_video_data
+
+                        logger.info(f"[抖音] 分享页不展示该视频, 改走网页版: {vid}")
+                        return url, await load_video_data(self, vid)
                     raise ParseException(f"视频不可用: {reason}")
                 if not res.item_list:
                     logger.warning(f"[抖音] 分享页未返回视频数据: {url}")
@@ -392,7 +397,7 @@ class DouyinParser(BaseParser):
 
     @staticmethod
     def _first_image_url(images) -> str | None:
-        """图集首图, 给评论区卡片当缩略图"""
+        """图集首图, 给评论区卡片当封面"""
         return next((i.url_list[0] for i in images or () if i.url_list), None)
 
     async def parse_video(self, ty: str, vid: str):
@@ -426,6 +431,8 @@ class DouyinParser(BaseParser):
             if video_content := await self._create_video_content(video_data, url):
                 contents.append(video_content)
 
+        from ...comment_card import pick_cover
+
         # 构建作者
         author = self.create_author(
             video_data.author.nickname, video_data.avatar_url, headers=self.ios_headers
@@ -441,7 +448,9 @@ class DouyinParser(BaseParser):
                 video_data.desc,
                 video_data.author.nickname,
                 kind="note" if video_data.images else ty,
-                cover=self._first_image_url(video_data.images) or video_data.cover_url,
+                cover=self._first_image_url(video_data.images)
+                or video_data.cover_url
+                or pick_cover(contents),
                 avatar=author.avatar,
                 timestamp=video_data.create_time,
                 stats=video_data.statistics.rows if video_data.statistics else (),
@@ -481,9 +490,13 @@ class DouyinParser(BaseParser):
             backup_urls=video_urls[1:],
         )
         duration = video_data.video.duration / 1000 if video_data.video else 0
-        return self.create_video_content(
+        content = self.create_video_content(
             task, video_data.cover_url, duration, headers=headers
         )
+        if content.cover is None:
+            # 网页版详情经常不带封面地址
+            content.cover = self.downloader.video_frame(task)
+        return content
 
     @staticmethod
     def _build_play_url(video_id: str, ratio: str, line: str = "0") -> str:

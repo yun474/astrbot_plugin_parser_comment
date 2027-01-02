@@ -1,3 +1,4 @@
+import asyncio
 import html
 import re
 from asyncio import Task
@@ -78,13 +79,15 @@ def bfs_thumb(url: str, spec: str) -> str:
     return f"{url}@{spec}.webp" if "hdslb.com/bfs/" in url and "@" not in url else url
 
 
-async def settle_path(path: Path | Task[Path] | None) -> Path | None:
-    """等待下载任务, 失败当作没有这张图"""
+async def settle_path(
+    path: Path | Task[Path] | None, timeout: float | None = None
+) -> Path | None:
+    """等待下载任务, 失败或超时当作没有这张图; 超时不取消下载, 正文可能还要用"""
     if path is None:
         return None
     if isinstance(path, Path):
         return path
     try:
-        return await path
+        return await asyncio.wait_for(asyncio.shield(path), timeout)
     except Exception:
         return None

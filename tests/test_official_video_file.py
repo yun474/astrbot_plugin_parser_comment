@@ -51,3 +51,35 @@ def test_oversized_video_sent_as_file(modules, tmp_path, threshold, size, kind):
     if kind == "File":
         assert segs[0].kwargs["name"] == "v.mp4"
         assert segs[0].kwargs["file"].startswith("file:")
+
+
+@pytest.mark.parametrize(
+    ("failures", "expected", "failed"),
+    [(1, ["Video"], False), (2, ["Plain"], True)],
+)
+def test_send_failure_retries_then_tells_user(modules, failures, expected, failed):
+    sender_module, data = modules
+    sent = []
+    left = failures
+
+    async def send(chain):
+        nonlocal left
+        if type(chain[0]).__name__ == "Video" and left:
+            left -= 1
+            raise RuntimeError("上传失败")
+        sent.append(type(chain[0]).__name__)
+
+    async def run():
+        sender = sender_module.MessageSender(
+            SimpleNamespace(show_download_fail_tip=True), renderer=None
+        )
+        sender.RETRY_DELAY = 0
+        event = SimpleNamespace(send=send, chain_result=lambda chain: chain)
+        result = data.ParseResult(data.Platform("x", "X"))
+        ok = await sender._send_one_media_each(event, result, [sender_module.Video()])
+        assert ok is not failed
+        # 没发出去的作品要撤销防抖, 用户才能马上重试
+        assert result.has_failed_media() is failed
+
+    asyncio.run(run())
+    assert sent == expected

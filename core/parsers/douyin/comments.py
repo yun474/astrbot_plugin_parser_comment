@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from astrbot.api import logger
@@ -46,7 +47,7 @@ class DouyinCommentService(CommentCardService):
         author: str,
         *,
         kind: str = "video",
-        cover: str | None = None,
+        cover: str | Path | asyncio.Task | None = None,
         **work,
     ):
         """

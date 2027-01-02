@@ -1,0 +1,38 @@
+.comments .bar { display: flex; align-items: baseline; gap: 8px; padding: 14px 20px 6px; }
+.comments .bar .h { font-size: 20px; font-weight: 600; }
+.comments .bar .count { font-size: 13px; color: var(--text3); }
+.comments .bar .sort { margin-left: auto; font-size: 13px; color: var(--text1); font-weight: 500; }
+.comments .list { padding: 0 20px; }
+.comments .reply { display: flex; gap: 12px; padding: 16px 0 14px; border-bottom: 1px solid var(--line); }
+.comments .reply:last-child { border-bottom: none; }
+.comments .reply > .avatar, .comments .reply > .avatar-fallback { width: 44px; height: 44px; font-size: 18px; margin-top: 2px; }
+.comments .avatar-fallback { background: var(--soft); color: var(--brand); }
+.comments .con { flex: 1; min-width: 0; }
+.comments .user { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 13px; font-weight: 500; color: var(--text2); }
+.comments .tag-op { background: var(--soft); color: var(--brand); font-weight: 600; }
+.comments .tag-pin { border: 1px solid var(--brand); color: var(--brand); line-height: 14px; }
+.comments .text { margin-top: 5px; font-size: 15px; line-height: 1.55; overflow-wrap: anywhere; white-space: pre-wrap; }
+.comments .trans { margin-top: 6px; padding: 6px 10px; border-left: 3px solid var(--brand); background: var(--bg2); border-radius: 0 6px 6px 0; font-size: 14px; line-height: 1.55; color: var(--text2); overflow-wrap: anywhere; white-space: pre-wrap; }
+.comments .emote { width: 21px; height: 21px; vertical-align: -5px; margin: 0 1px; object-fit: contain; }
+.comments .pics { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; }
+.comments .pics img { border-radius: 6px; background: var(--bg2); object-fit: cover; }
+.comments .pics.single img { max-width: 55%; max-height: 360px; }
+.comments .pics.multi img { width: 140px; height: 140px; }
+.comments .info { margin-top: 6px; display: flex; align-items: center; gap: 14px; font-size: 13px; color: var(--text3); }
+.comments .info .like { display: inline-flex; align-items: center; gap: 4px; }
+.comments .info .icon { width: 16px; height: 16px; }
+.comments .tag-liked { color: var(--brand); border: 1px solid var(--brand); line-height: 14px; }
+.comments .subs { margin-top: 10px; padding: 4px 12px; background: var(--bg2); border-radius: 8px; }
+.comments .sub { display: flex; gap: 8px; padding: 7px 0; }
+.comments .sub .avatar, .comments .sub .avatar-fallback { width: 24px; height: 24px; font-size: 11px; margin-top: 1px; }
+.comments .sub .text { font-size: 14px; margin-top: 2px; }
+.comments .sub .trans { font-size: 13px; background: #fff; }
+.comments .sub .info { margin-top: 3px; font-size: 12px; }
+.comments .sub .pics.single img { max-height: 200px; }
+.comments .sub .pics.multi img { width: 90px; height: 90px; }
+.comments .more { font-size: 13px; color: var(--text3); padding: 5px 0 6px; }
+.comments .foot {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 10px 20px; background: var(--bg2); border-top: 1px solid var(--line);
+  font-size: 12px; color: var(--text3);
+}

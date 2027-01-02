@@ -317,7 +317,7 @@ class ParserPlugin(Star):
         """翻译、整理长文后发送, 返回正文是否发出"""
         # 推特、油管等自带卡片的平台在卡片里翻译
         if getattr(parser, "card", None) is None:
-            await translate.translate_result(result)
+            await translate.translate_result(result, parser.mycfg)
         attach_long_text(self.cfg, result)
         return await self.sender.send_parse_result(
             event, result, direct_media=direct_media

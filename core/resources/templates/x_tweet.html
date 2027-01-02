@@ -24,12 +24,12 @@
 .logo { font-family: "PluginSymbols1", sans-serif; font-size: 30px; line-height: 1; color: var(--text1); }
 .reply-to { margin-top: 12px; color: var(--text2); }
 .link { color: var(--x-blue); }
-.text {
+.tweet .text {
   margin-top: 12px; font-size: 17px; line-height: 1.5;
   white-space: pre-wrap; overflow-wrap: anywhere;
   display: -webkit-box; -webkit-line-clamp: 40; -webkit-box-orient: vertical; overflow: hidden;
 }
-.trans { margin-top: 12px; padding-left: 12px; border-left: 3px solid var(--x-blue); color: var(--text2); font-size: 16px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.tweet .trans { margin-top: 12px; padding-left: 12px; border-left: 3px solid var(--x-blue); color: var(--text2); font-size: 16px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .media { display: grid; gap: 2px; margin-top: 12px; border: 1px solid var(--border); border-radius: 16px; overflow: hidden; background: var(--border); }
 .media.n2 { grid-template-columns: 1fr 1fr; height: 300px; }
 .media.n3, .media.n4 { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; height: 340px; }
@@ -61,6 +61,11 @@
 .stats { display: flex; justify-content: space-between; padding: 12px 16px 14px; color: var(--text2); }
 .stat { display: flex; align-items: center; gap: 6px; font-size: 14px; }
 .stat .icon { width: 20px; height: 20px; stroke-width: 1.7; }
+{% if comments %}
+:root { --brand: {{ style.brand }}; --soft: {{ style.brand_soft }}; }
+.card ~ .card { margin-top: 12px; }
+{% include "comment_list_style.html" %}
+{% endif %}
 {% endblock %}
 {% macro badge(kind) %}{% if kind %}<svg class="badge {{ kind }}"><use href="#x-verified"/></svg>{% endif %}{% endmacro %}
 {% macro avatar(t) %}{% if t.avatar %}<img class="avatar" src="{{ t.avatar }}">{% else %}<div class="avatar-fallback">{{ t.name[:1] }}</div>{% endif %}{% endmacro %}
@@ -131,4 +136,8 @@
     {% endfor %}
   </div>
 </div>
+{% if comments %}
+{% include "bili_icons.html" %}
+<div class="card">{% include "comment_list.html" %}</div>
+{% endif %}
 {% endblock %}

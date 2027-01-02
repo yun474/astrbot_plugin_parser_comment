@@ -1,5 +1,6 @@
-"""用 AstrBot 里配置的聊天模型翻译外语内容
+"""翻译外语内容: 平台自带的翻译和 AstrBot 里配置的聊天模型
 
+两个开关在各解析器的设置里, 都打开时先用平台的, 没翻出来的再交给模型。
 translate() 在未启用、不需要翻译或模型出错时返回 None, 调用方照常展示原文即可。
 """
 
@@ -8,12 +9,18 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 
 from astrbot.api import logger
 
 from .utils import LimitedSizeDict
 
+Native = Callable[[int, str], Awaitable[str | None]]
+"""平台自带的翻译: (第几条文字, 目标语言) -> 译文"""
+
+NATIVE_TIMEOUT = 8
+"""平台翻译整批最多等多久, 卡片还要先于视频发送"""
+NATIVE_CONCURRENCY = 10
 TIMEOUT = 45
 MAX_CHARS = 6000
 """单次请求的原文总长, 超出的条目不翻"""
@@ -65,12 +72,55 @@ class Translator:
             return self.context.get_provider_by_id(provider_id)
         return self.context.get_using_provider()
 
-    async def translate(self, texts: Sequence[str | None]) -> list[str | None]:
+    def _missing(self, texts: Sequence[str | None]) -> list[str]:
+        """还没有译文的外语内容, 去重"""
+        return [
+            t
+            for t in dict.fromkeys(t for t in texts if t)
+            if t not in self._cache and needs_translation(t, self.target)
+        ]
+
+    async def translate(
+        self, texts: Sequence[str | None], item, native: Native | None = None
+    ) -> list[str | None]:
+        use_native = native is not None and item.translate_platform
+        if not use_native and not item.translate_model:
+            return [None] * len(texts)
+        if use_native:
+            await self._from_platform(texts, native)
+        if item.translate_model:
+            await self._from_model(texts)
+        return [self._cache.get(text) if text else None for text in texts]
+
+    async def _from_platform(self, texts: Sequence[str | None], native: Native) -> None:
+        slots = asyncio.Semaphore(NATIVE_CONCURRENCY)
+
+        async def one(text: str) -> None:
+            async with slots:
+                result = await native(texts.index(text), self.target)
+            if result and (result := result.strip()) != text.strip():
+                self._cache[text] = result
+
+        tasks = [asyncio.create_task(one(text)) for text in self._missing(texts)]
+        if not tasks:
+            return
+        try:
+            done, pending = await asyncio.wait(tasks, timeout=NATIVE_TIMEOUT)
+        finally:
+            for task in tasks:
+                task.cancel()
+        errors = [e for task in done if (e := task.exception())]
+        if pending or errors:
+            reason = f"{type(errors[0]).__name__}: {errors[0]}" if errors else "超时"
+            logger.warning(
+                f"[翻译] 平台翻译有 {len(pending) + len(errors)}/{len(tasks)} 条"
+                f"没成功: {reason[:200]}"
+            )
+
+    async def _from_model(self, texts: Sequence[str | None]) -> None:
         pending: list[str] = []
         used = 0
-        for text in dict.fromkeys(t for t in texts if t):
-            if text in self._cache or not needs_translation(text, self.target):
-                continue
+        for text in self._missing(texts):
             if used + len(text) <= MAX_CHARS:
                 pending.append(text)
                 used += len(text)
@@ -82,7 +132,6 @@ class Translator:
                     )
             except Exception as e:  # noqa: BLE001 - 翻译失败只影响译文
                 logger.warning(f"[翻译] 跳过: {type(e).__name__}: {str(e)[:200]}")
-        return [self._cache.get(text) if text else None for text in texts]
 
     async def _request(self, texts: list[str]) -> dict[str, str]:
         provider = self._provider()
@@ -109,23 +158,28 @@ _translator: Translator | None = None
 
 def setup(cfg, context) -> None:
     global _translator
-    _translator = Translator(cfg, context) if cfg.translate_enable else None
+    _translator = Translator(cfg, context)
 
 
-async def translate(texts: Sequence[str | None]) -> list[str | None]:
-    """逐条返回译文, 不需要翻译或没翻成的为 None"""
+async def translate(
+    texts: Sequence[str | None], item, native: Native | None = None
+) -> list[str | None]:
+    """逐条返回译文, 不需要翻译或没翻成的为 None
+
+    Args:
+        item: 解析器设置, 两个翻译开关在里面
+        native: 平台自带的翻译, 没有就不传
+    """
     if _translator is None:
         return [None] * len(texts)
-    return await _translator.translate(texts)
+    return await _translator.translate(texts, item, native)
 
 
-async def translate_result(result) -> None:
+async def translate_result(result, item) -> None:
     """给默认卡片的标题和正文附上译文"""
-    if _translator is None:
-        return
     posts = [r for r in (result, result.repost) if r is not None]
     texts = [t for r in posts for t in (r.title, r.text)]
-    translated = await translate(texts)
+    translated = await translate(texts, item, result.native_translate)
     for post, title, text in zip(posts, translated[::2], translated[1::2]):
         if title:
             post.title = f"{post.title}\n{title}"

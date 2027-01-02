@@ -131,6 +131,11 @@ class VideoInfoRes(Struct):
         return None
 
     @property
+    def web_only(self) -> bool:
+        """视频还在, 只是分享页不展示, 网页版能打开"""
+        return any(f.filter_reason == "h265_video" for f in self.filter_list)
+
+    @property
     def video_data(self) -> VideoData:
         if self.item_list:
             return self.item_list[0]

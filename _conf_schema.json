@@ -126,7 +126,7 @@
             },
             "show_download_fail_tip": {
                 "description": "提示下载失败项",
-                "hint": "关闭后不再发送“此项媒体下载失败”“超过文件大小限制”这类提示",
+                "hint": "关闭后不再发送“此项媒体下载失败”“超过文件大小限制”“视频发送失败”这类提示",
                 "type": "bool",
                 "default": true
             }
@@ -203,7 +203,7 @@
     },
     "search_translate": {
         "description": "搜索与翻译",
-        "hint": "默认搜索平台、外语翻译",
+        "hint": "默认搜索平台、翻译的语言和模型",
         "type": "object",
         "collapsed": true,
         "items": {
@@ -230,13 +230,14 @@
                 "default": "B站"
             },
             "translate_enable": {
-                "description": "翻译外语内容",
-                "hint": "用 AstrBot 的聊天模型翻译外语正文和评论，译文附在原文下面。会消耗模型额度，翻译失败时照常发原文",
+                "description": "旧版配置，已移到各平台解析器的“翻译”",
                 "type": "bool",
-                "default": false
+                "default": false,
+                "invisible": true
             },
             "translate_target": {
                 "description": "翻译成",
+                "hint": "翻译开关在推特、油管、TikTok、Instagram、Pixiv、Steam 和 Iwara 各自解析器的“翻译”里",
                 "type": "string",
                 "options": [
                     "简体中文",
@@ -245,20 +246,14 @@
                     "日本語",
                     "한국어"
                 ],
-                "default": "简体中文",
-                "condition": {
-                    "translate_enable": true
-                }
+                "default": "简体中文"
             },
             "translate_provider": {
-                "description": "翻译使用的模型",
+                "description": "模型翻译使用的模型",
                 "hint": "留空使用 AstrBot 当前的默认聊天模型",
                 "type": "string",
                 "_special": "select_provider",
-                "default": "",
-                "condition": {
-                    "translate_enable": true
-                }
+                "default": ""
             }
         }
     },
@@ -780,7 +775,7 @@
                         "items": {
                             "comment_render_enable": {
                                 "description": "渲染评论区图片",
-                                "hint": "图文笔记的热评拼在文案卡片下面，视频笔记的热评单独发一张图。只能拿到分享页公开的热评（通常 5 条），评论区为空时跳过",
+                                "hint": "图文笔记的热评拼在文案卡片下面，视频笔记的热评和封面、数据拼成一张卡片，先于视频发送。只能拿到分享页公开的热评（通常 5 条），评论区为空时跳过",
                                 "type": "bool",
                                 "default": true
                             },
@@ -1341,6 +1336,19 @@
                             "忽略"
                         ],
                         "default": "blur"
+                    },
+                    "translate": {
+                        "description": "翻译",
+                        "hint": "译文附在原文下面，没翻成时照常发原文。翻译成什么语言在“搜索与翻译”里选",
+                        "type": "object",
+                        "items": {
+                            "translate_model": {
+                                "description": "用聊天模型翻译",
+                                "hint": "用 AstrBot 的聊天模型翻译标题和正文，会消耗模型额度",
+                                "type": "bool",
+                                "default": false
+                            }
+                        }
                     }
                 }
             },
@@ -1366,9 +1374,64 @@
                     },
                     "poster_render_enable": {
                         "description": "渲染视频卡片",
-                        "hint": "先发一张 YouTube 风格的卡片（封面、标题、频道、播放数据和简介），再发视频或音频；超过时长限制时只发卡片",
+                        "hint": "先发一张 YouTube 风格的卡片（封面、标题、频道、播放数据和简介，热门评论接在下面），再发视频或音频；超过时长限制时只发卡片",
                         "type": "bool",
                         "default": true
+                    },
+                    "comment": {
+                        "description": "评论区图片",
+                        "hint": "把热门评论接在视频卡片下面",
+                        "type": "object",
+                        "items": {
+                            "comment_render_enable": {
+                                "description": "渲染评论区图片",
+                                "hint": "读取热门评论，接在视频卡片下面，最多等 10 秒左右；关掉“渲染视频卡片”时单独发一张图。读取失败时跳过，不影响作品解析",
+                                "type": "bool",
+                                "default": true
+                            },
+                            "comment_limit": {
+                                "description": "评论展示数量",
+                                "hint": "最多展示的热门评论数（0–20），设为 0 关闭",
+                                "type": "int",
+                                "slider": {
+                                    "min": 0,
+                                    "max": 20,
+                                    "step": 1
+                                },
+                                "default": 9,
+                                "condition": {
+                                    "comment.comment_render_enable": true
+                                }
+                            },
+                            "comment_show_replies": {
+                                "description": "评论区显示楼中楼",
+                                "hint": "显示每条评论有多少条回复；油管不附带回复内容",
+                                "type": "bool",
+                                "default": true,
+                                "condition": {
+                                    "comment.comment_render_enable": true
+                                }
+                            }
+                        }
+                    },
+                    "translate": {
+                        "description": "翻译",
+                        "hint": "译文附在原文下面，没翻成时照常发原文。翻译成什么语言在“搜索与翻译”里选",
+                        "type": "object",
+                        "items": {
+                            "translate_platform": {
+                                "description": "用平台自带的翻译",
+                                "hint": "用油管自带的翻译。评论都能翻，标题和简介只有视频提供了对应语言的版本才有译文。不需要登录，也不消耗模型额度",
+                                "type": "bool",
+                                "default": false
+                            },
+                            "translate_model": {
+                                "description": "用聊天模型翻译",
+                                "hint": "用 AstrBot 的聊天模型翻译标题、简介和评论，会消耗模型额度。同时打开平台翻译时，只翻平台没翻出来的",
+                                "type": "bool",
+                                "default": false
+                            }
+                        }
                     }
                 }
             },
@@ -1388,18 +1451,18 @@
                     },
                     "poster_render_enable": {
                         "description": "渲染推文卡片",
-                        "hint": "先发一张 X 风格的推文卡片，再发原图和视频；纯文字推文只发卡片。无需 Cookie",
+                        "hint": "先发一张 X 风格的推文卡片（热门评论接在下面），再发原图和视频；纯文字推文只发卡片。无需 Cookie",
                         "type": "bool",
                         "default": true
                     },
                     "comment": {
                         "description": "评论区图片",
-                        "hint": "把热门评论渲染成一张图，跟着作品一起发",
+                        "hint": "把热门评论接在推文卡片下面",
                         "type": "object",
                         "items": {
                             "comment_render_enable": {
                                 "description": "渲染评论区图片",
-                                "hint": "读取热门评论并生成图片，跟在作品后面单独发送；读取失败时跳过，不影响作品解析",
+                                "hint": "读取热门评论，接在推文卡片下面，最多等 10 秒左右；关掉“渲染推文卡片”时单独发一张图。读取失败时跳过，不影响作品解析",
                                 "type": "bool",
                                 "default": true
                             },
@@ -1427,6 +1490,25 @@
                                 }
                             }
                         }
+                    },
+                    "translate": {
+                        "description": "翻译",
+                        "hint": "译文附在原文下面，没翻成时照常发原文。翻译成什么语言在“搜索与翻译”里选",
+                        "type": "object",
+                        "items": {
+                            "translate_platform": {
+                                "description": "用平台自带的翻译",
+                                "hint": "用 X 自带的翻译（Grok）翻译推文、引用和回复，经 fxtwitter 获取。不需要登录，也不消耗模型额度",
+                                "type": "bool",
+                                "default": false
+                            },
+                            "translate_model": {
+                                "description": "用聊天模型翻译",
+                                "hint": "用 AstrBot 的聊天模型翻译推文和回复，会消耗模型额度。同时打开平台翻译时，只翻平台没翻出来的",
+                                "type": "bool",
+                                "default": false
+                            }
+                        }
                     }
                 }
             },
@@ -1449,6 +1531,19 @@
                         "hint": "选填",
                         "type": "text",
                         "default": ""
+                    },
+                    "translate": {
+                        "description": "翻译",
+                        "hint": "译文附在原文下面，没翻成时照常发原文。翻译成什么语言在“搜索与翻译”里选",
+                        "type": "object",
+                        "items": {
+                            "translate_model": {
+                                "description": "用聊天模型翻译",
+                                "hint": "用 AstrBot 的聊天模型翻译标题和正文，会消耗模型额度",
+                                "type": "bool",
+                                "default": false
+                            }
+                        }
                     }
                 }
             },
@@ -1471,6 +1566,19 @@
                         "hint": "必填",
                         "type": "text",
                         "default": ""
+                    },
+                    "translate": {
+                        "description": "翻译",
+                        "hint": "译文附在原文下面，没翻成时照常发原文。翻译成什么语言在“搜索与翻译”里选",
+                        "type": "object",
+                        "items": {
+                            "translate_model": {
+                                "description": "用聊天模型翻译",
+                                "hint": "用 AstrBot 的聊天模型翻译标题和正文，会消耗模型额度",
+                                "type": "bool",
+                                "default": false
+                            }
+                        }
                     }
                 }
             },
@@ -1520,6 +1628,19 @@
                                 }
                             }
                         }
+                    },
+                    "translate": {
+                        "description": "翻译",
+                        "hint": "译文附在原文下面，没翻成时照常发原文。翻译成什么语言在“搜索与翻译”里选",
+                        "type": "object",
+                        "items": {
+                            "translate_model": {
+                                "description": "用聊天模型翻译",
+                                "hint": "用 AstrBot 的聊天模型翻译标题、简介和评论，会消耗模型额度",
+                                "type": "bool",
+                                "default": false
+                            }
+                        }
                     }
                 }
             },
@@ -1561,6 +1682,19 @@
                                 "condition": {
                                     "comment.comment_render_enable": true
                                 }
+                            }
+                        }
+                    },
+                    "translate": {
+                        "description": "翻译",
+                        "hint": "译文附在原文下面，没翻成时照常发原文。翻译成什么语言在“搜索与翻译”里选",
+                        "type": "object",
+                        "items": {
+                            "translate_model": {
+                                "description": "用聊天模型翻译",
+                                "hint": "用 AstrBot 的聊天模型翻译正文和评测，会消耗模型额度",
+                                "type": "bool",
+                                "default": false
                             }
                         }
                     }

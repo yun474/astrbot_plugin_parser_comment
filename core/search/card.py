@@ -14,7 +14,6 @@ from .session import SearchSession
 TEMPLATE = "search_list.html"
 _BRANDS = {
     "bilibili": CardStyle("#FB7299", "#FFF0F4"),
-    "youtube": CardStyle("#FF0033", "#FFECEF"),
     "xhs": CardStyle("#FF2442", "#FFEEF1"),
 }
 

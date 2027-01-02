@@ -13,6 +13,7 @@ from collections.abc import Callable, Coroutine, Sequence
 from functools import wraps
 from pathlib import Path
 from typing import Any, ParamSpec, TypeVar
+from uuid import uuid4
 
 import aiofiles
 import yt_dlp
@@ -31,7 +32,13 @@ from .exception import (
     SizeLimitException,
     ZeroSizeException,
 )
-from .utils import LimitedSizeDict, generate_file_name, merge_av, safe_unlink
+from .utils import (
+    LimitedSizeDict,
+    exec_ffmpeg_cmd,
+    generate_file_name,
+    merge_av,
+    safe_unlink,
+)
 
 P = ParamSpec("P")
 T = TypeVar("T")
@@ -401,6 +408,29 @@ class Downloader:
             proxy=proxy,
             backup_urls=backup_urls,
         )
+
+    @auto_task
+    async def video_frame(self, video: Task[Path]) -> Path:
+        """从下载好的视频里截一帧当封面, 给平台没提供封面的视频用"""
+        # 视频同时是要发送的正文, 这里被取消时不能连带取消下载
+        path = await shield(video)
+        frame = path.with_name(f"{path.stem}_frame.jpg")
+        if frame.exists():
+            return frame
+        temp = frame.with_name(f"{frame.stem}_{uuid4().hex[:8]}.tmp.jpg")
+        try:
+            # thumbnail 会在开头约 100 帧里挑有代表性的一帧, 避开黑屏
+            await exec_ffmpeg_cmd(
+                [
+                    *("ffmpeg", "-y", "-v", "error", "-i", str(path)),
+                    *("-vf", "thumbnail", "-frames:v", "1", str(temp)),
+                ]
+            )
+            await to_thread(temp.replace, frame)
+        except (RuntimeError, OSError) as e:
+            await safe_unlink(temp)
+            raise DownloadException("视频封面截取失败") from e
+        return frame
 
     async def download_imgs_without_raise(
         self,

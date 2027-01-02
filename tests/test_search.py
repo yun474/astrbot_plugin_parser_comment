@@ -216,3 +216,14 @@ def test_page_limit_and_login_wall(m, monkeypatch):
             await session.show(3)
 
     asyncio.run(run())
+
+
+def test_miyoushe_covers_use_thumbnails(m):
+    thumb = importlib.import_module("core.search.community")._miyoushe_thumb
+    name = importlib.import_module("core.utils").generate_file_name
+    url = "https://upload-bbs.miyoushe.com/upload/2024/10/25/1/a.jpeg"
+    assert thumb(url).startswith(f"{url}?x-oss-process=image/resize")
+    # 缩略图不能和原图共用缓存, 否则解析帖子时会发出小图
+    assert name(thumb(url)) != name(url)
+    assert thumb(None) is None
+    assert thumb("https://other.com/a.jpg") == "https://other.com/a.jpg"

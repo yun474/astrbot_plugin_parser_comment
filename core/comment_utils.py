@@ -6,11 +6,19 @@ import asyncio
 from pathlib import Path
 from time import monotonic
 
+_DRAFT = "_nocover"
+
+
+def draft_path(path: Path) -> Path:
+    """封面没下载到时换个文件名, 不占用完整版的缓存, 下次解析会重新渲染"""
+    return path.with_name(f"{path.stem}{_DRAFT}{path.suffix}")
+
 
 class CommentImageCache:
     TTL = 120
     MAX_ENTRIES = 128
-    BUILD_TIMEOUT = 60
+    BUILD_TIMEOUT = 120
+    """取评论、等封面 (最多 60 秒) 和截图的总时限"""
 
     def __init__(self):
         self._ready: dict[tuple, tuple[float, Path]] = {}
@@ -41,6 +49,8 @@ class CommentImageCache:
         try:
             async with asyncio.timeout(self.BUILD_TIMEOUT):
                 path = await build()
+            if path.stem.endswith(_DRAFT):
+                return path
             if len(self._ready) >= self.MAX_ENTRIES:
                 self._ready.pop(next(iter(self._ready)))
             self._ready[key] = (monotonic() + self.TTL, path)
@@ -57,7 +67,7 @@ class CommentImageCache:
 
 
 async def download_comment_assets(urls, download, *, timeout=8, concurrency=6):
-    """按 URL 去重；整批最多等 8 秒，保留成功的图，取消未完成的下载。"""
+    """按 URL 去重；整批最多等 timeout 秒，保留成功的图，取消未完成的下载。"""
     semaphore = asyncio.Semaphore(concurrency)
     results = {}
 

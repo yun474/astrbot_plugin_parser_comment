@@ -127,8 +127,7 @@ class PixivParser(BaseParser):
             stats=_stats(work),
         )
 
-    @staticmethod
-    async def _intro(work: dict) -> list[Part]:
+    async def _intro(self, work: dict) -> list[Part]:
         """简介、标签和译文"""
         title = str(work.get("title") or "")
         description = "\n".join(
@@ -140,7 +139,7 @@ class PixivParser(BaseParser):
             f"#{tag['tag']}" + _tag_translation(tag)
             for tag in (work.get("tags") or {}).get("tags") or []
         ]
-        translated = [t for t in await translate([title, description]) if t]
+        translated = [t for t in await translate([title, description], self.mycfg) if t]
         parts: list[Part] = [description, " ".join(tags)]
         if translated:
             parts.append("【译文】\n" + "\n".join(translated))

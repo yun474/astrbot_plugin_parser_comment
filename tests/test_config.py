@@ -133,6 +133,29 @@ def test_merge_threshold_follows_new_default(config, stored, expected):
     assert config(raw).image_merge_threshold == 4
 
 
+@pytest.mark.parametrize("enabled", [True, False])
+def test_global_translate_switch_moves_into_foreign_platforms(config, enabled):
+    raw = FakeAstrBotConfig(OLD)
+    config(raw)
+    raw["config_version"] = 2
+    raw["search_translate"]["translate_enable"] = enabled
+    cfg = config(raw)
+    assert bool(cfg.parser.youtube.translate_model) is enabled
+    assert not cfg.parser.youtube.translate_platform
+    assert not cfg.parser.bilibili.translate_model
+    # 之后手动关掉不会再被旧开关打开
+    cfg.parser.youtube.translate_model = False
+    assert config(raw).parser.youtube.translate_model is False
+
+
+def test_translate_platforms_match_schema(config):
+    platforms = sys.modules["core.config"].PluginConfig._TRANSLATE_PLATFORMS
+    groups = {k: t["items"].get("translate") for k, t in TEMPLATES.items()}
+    assert {k for k, v in groups.items() if v} == set(platforms)
+    native = {k for k, v in groups.items() if v and "translate_platform" in v["items"]}
+    assert native == {"twitter", "youtube"}
+
+
 def test_schema_matches_config_class(config):
     config(FakeAstrBotConfig(OLD))
     module = sys.modules["core.config"]

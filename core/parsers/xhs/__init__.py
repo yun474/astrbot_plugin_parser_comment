@@ -88,10 +88,12 @@ class XHSParser(BaseParser):
             contents = [video]
             send_groups = [SendGroup(contents=contents)]
             if comments:
-                card = self.card.build(page, comments, author, show_note=False)
-                send_groups.append(
-                    SendGroup(contents=[card], force_merge=True, render_card=False)
-                )
+                # 卡片不用等视频下载, 先发出去; 已经有大图和数据, 视频不再配默认卡片
+                card = self.card.build(page, comments, author, cover=video.cover)
+                send_groups = [
+                    SendGroup(contents=[card], force_merge=False, render_card=False),
+                    SendGroup(contents=contents, render_card=False),
+                ]
         else:
             contents = await build_gallery(
                 self,
@@ -106,7 +108,6 @@ class XHSParser(BaseParser):
                 page,
                 comments,
                 author,
-                show_note=True,
                 cover=self._cover_task(contents, note.image_urls),
             )
             send_groups = [

@@ -1,3 +1,4 @@
+from html import unescape
 from re import Match, sub
 from time import time
 from typing import ClassVar
@@ -447,7 +448,8 @@ class WeiboData(Struct):
         text = self.text.replace("<br />", "\n")
         # 去除 html 标签
         text = sub(r"<[^>]*>", "", text)
-        return text
+        # 接口把正文里的 > < & 写成 &gt; 这类转义, 去完标签再还原
+        return unescape(text)
 
     @property
     def cover_url(self) -> str | None:

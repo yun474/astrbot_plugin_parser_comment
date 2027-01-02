@@ -12,9 +12,10 @@ from typing import ClassVar
 from aiohttp import ClientTimeout
 from astrbot.api import logger
 
-from ...comment_utils import CommentImageCache, download_comment_assets
+from ...comment_utils import CommentImageCache, download_comment_assets, draft_path
 from ...data import ImageContent
 from ...exception import DownloadLimitException
+from ...work_card import COVER_TIMEOUT
 from .comment_renderer import BiliComment, BiliCommentRenderer
 from .common import bfs_thumb
 from .web import BiliWebClient
@@ -451,9 +452,8 @@ class BiliCommentService:
     async def _attach_assets(
         self,
         comments: list[BiliComment],
-        video_cover: str | None,
-    ) -> Path | None:
-        """并发下载封面、头像、配图和表情, 下载失败的图直接不画"""
+    ) -> None:
+        """并发下载头像、配图和表情, 下载失败的图直接不画"""
         jobs: list[tuple[str, BiliComment, str, str]] = []
         for root in comments:
             for comment in root.iter_all():
@@ -467,7 +467,7 @@ class BiliCommentService:
                     jobs.append(("emote", comment, text, url))
 
         assets = await download_comment_assets(
-            [video_cover, *(job[3] for job in jobs)],
+            [job[3] for job in jobs],
             self._download_image,
         )
         for kind, comment, key, url in jobs:
@@ -480,7 +480,15 @@ class BiliCommentService:
                 comment.pic_paths.append(path)
             else:
                 comment.emote_paths[key] = path
-        return assets.get(video_cover)
+
+    async def _load_cover(self, url: str | None) -> Path | None:
+        """封面比头像重要得多, 不和头像配图挤同一个短超时"""
+        if not url:
+            return None
+        try:
+            return await asyncio.wait_for(self._download_image(url), COVER_TIMEOUT)
+        except TimeoutError:
+            return None
 
     async def _build_comment_image(
         self,
@@ -535,7 +543,7 @@ class BiliCommentService:
             # 包含正文和页面信息，避免编辑评论、标题或切换楼中楼后误用旧图。
             seed = json.dumps(
                 [
-                    3,
+                    4,
                     oid,
                     type_,
                     video_title,
@@ -556,7 +564,11 @@ class BiliCommentService:
                 return out_path
 
             stage = "下载配图"
-            cover_path = await self._attach_assets(comments, video_cover)
+            cover_path, _ = await asyncio.gather(
+                self._load_cover(video_cover), self._attach_assets(comments)
+            )
+            if video_cover and cover_path is None:
+                out_path = draft_path(out_path)
             attached = monotonic()
             stage = "截图"
             result = await self.renderer.render(

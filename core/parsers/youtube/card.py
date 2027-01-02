@@ -1,4 +1,4 @@
-"""油管视频卡片: 封面 + 标题 + 频道 / 订阅数 + 点赞评论 + 观看数日期简介框"""
+"""油管视频卡片: 封面 + 标题 + 频道 / 订阅数 + 点赞评论 + 观看数日期简介框, 热评接在下面"""
 
 from __future__ import annotations
 
@@ -13,7 +13,9 @@ from ...download import VideoInfo
 from ...exception import DownloadLimitException
 from ...html_render import image_data_uri
 from ...translate import translate
+from ...work_card import LEADING_COVER_TIMEOUT
 from ..bilibili.common import fmt_count, fmt_duration, settle_path
+from ..native_translate import youtube_video
 
 
 class YouTubeCardRenderer:
@@ -29,24 +31,42 @@ class YouTubeCardRenderer:
         info: VideoInfo,
         avatar: Path | Task[Path] | None,
         cover: Path | Task[Path] | None,
+        fetch_comments=None,
     ) -> ImageContent:
-        task = asyncio.create_task(self._render(info, avatar, cover), name="yt_card")
+        """fetch_comments: 取评论的异步函数, 不给就只画视频信息"""
+        task = asyncio.create_task(
+            self._render(info, avatar, cover, fetch_comments), name="yt_card"
+        )
         task.add_done_callback(lambda t: t.cancelled() or t.exception())
         return ImageContent(task)
 
-    async def _render(self, info: VideoInfo, avatar, cover) -> Path:
+    async def _render(self, info: VideoInfo, avatar, cover, fetch_comments) -> Path:
         try:
             desc = info.description.strip()
+            comments = (
+                asyncio.create_task(
+                    self.parser.comment_service.inline_context(fetch_comments)
+                )
+                if fetch_comments
+                else None
+            )
             avatar_path, cover_path, translated = await asyncio.gather(
                 settle_path(avatar),
-                settle_path(cover),
+                settle_path(cover, LEADING_COVER_TIMEOUT),
                 # 卡片只展示简介开头, 后面多半是频道链接, 不必整段翻
-                translate([info.title, desc[: self.DESC_TRANSLATE_CHARS]]),
+                translate(
+                    [info.title, desc[: self.DESC_TRANSLATE_CHARS]],
+                    self.parser.mycfg,
+                    youtube_video(self.parser, info.id, self.DESC_TRANSLATE_CHARS),
+                ),
             )
             context = await asyncio.to_thread(
                 self._context, info, avatar_path, cover_path
             )
             context["title_translation"], context["desc_translation"] = translated
+            if comments:
+                # 视频卡片的 comments 是评论数, 评论列表另放一层免得互相覆盖
+                context["comment_section"] = await comments
             return await self.parser.html_renderer.render_cached(
                 self.TEMPLATE, context, f"yt_video_{info.id or 'card'}"
             )

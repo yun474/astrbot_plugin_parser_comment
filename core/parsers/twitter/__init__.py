@@ -14,6 +14,7 @@ from ...download import Downloader
 from ...exception import ParseException
 from ..base import BaseParser, handle
 from ..comments import twitter as twitter_comments
+from ..native_translate import tweet as translate_tweet
 from .card import TweetCardRenderer
 from .model import Media, Response, Tweet
 
@@ -30,7 +31,9 @@ class TwitterParser(BaseParser):
     def __init__(self, config: PluginConfig, downloader: Downloader):
         super().__init__(config, downloader)
         self.mycfg = config.parser.twitter
-        self.comment_service = CommentCardService(self)
+        self.comment_service = CommentCardService(
+            self, lambda comment, target: translate_tweet(self, comment["id"], target)
+        )
         self.card = (
             TweetCardRenderer(self)
             if self.mycfg.poster_render_enable is not False
@@ -62,23 +65,33 @@ class TwitterParser(BaseParser):
             raise ParseException(
                 self.ERRORS.get(data.message, f"推文获取失败: {data.message}")
             )
-        result = self._build_result(data.tweet)
         tweet_id = searched["id"]
+
+        def fetch_comments():
+            return twitter_comments.fetch(self, tweet_id)
+
+        if self.card is not None:
+            # 评论直接拼在推文卡片下面, 一次解析只发卡片和媒体
+            return self._build_result(
+                data.tweet, fetch_comments if self.comment_service.available else None
+            )
+        result = self._build_result(data.tweet)
+        result.native_translate = lambda _, target: translate_tweet(
+            self, tweet_id, target
+        )
         return self.comment_service.attach(
             result,
             tweet_id,
-            lambda: twitter_comments.fetch(self, tweet_id),
+            fetch_comments,
             stats=[
                 ("view", "浏览", data.tweet.views),
                 ("like", "喜欢", data.tweet.likes),
                 ("share", "转帖", data.tweet.retweets),
                 ("reply", "回复", data.tweet.replies),
             ],
-            # 已经有推文卡片时不再重复展示作品
-            compact=self.card is not None,
         )
 
-    def _build_result(self, tweet: Tweet) -> ParseResult:
+    def _build_result(self, tweet: Tweet, fetch_comments=None) -> ParseResult:
         contents: list[MediaContent] = []
         # 媒体链接 -> 图片 / 视频封面的下载任务, 卡片直接复用, 同一张图不下两遍
         previews: dict[str, Task[Path] | None] = {}
@@ -90,7 +103,9 @@ class TwitterParser(BaseParser):
         author = self.create_author(tweet.author.name, tweet.author.avatar_url)
         send_groups = []
         if self.card is not None:
-            card = self.card.build(tweet, author.avatar, previews)
+            card = self.card.build(
+                tweet, author.avatar, previews, fetch_comments=fetch_comments
+            )
             send_groups = [
                 SendGroup(contents=[card], force_merge=False, render_card=False)
             ]

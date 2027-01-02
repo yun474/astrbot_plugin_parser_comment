@@ -234,3 +234,49 @@ def test_douyin_falls_back_to_other_share_domain(load):
         url, found = asyncio.run(parser._load_share_data("video", "1"))
     assert video.RouterData and found is item
     assert "m.douyin.com" in url and len(asked) == 2
+
+
+@pytest.mark.parametrize(
+    ("reason", "web"), [("h265_video", True), ("SYSTEM_ITEM_NOT_EXIST", False)]
+)
+def test_douyin_hidden_share_page_falls_back_to_web(load, monkeypatch, reason, web):
+    """分享页不展示 H.265 视频时改走网页版, 真正被删的作品不浪费时间"""
+    module = load("douyin")
+    detail = load("douyin.web_detail")
+    loader = AsyncMock(return_value="DATA")
+    monkeypatch.setattr(detail, "load_video_data", loader)
+    parser = object.__new__(module.DouyinParser)
+    parser._fetch_share_page = AsyncMock(
+        return_value="<script>window._ROUTER_DATA = "
+        + json.dumps(
+            {
+                "loaderData": {
+                    "video_(id)/page": {
+                        "videoInfoRes": {
+                            "item_list": [],
+                            "filter_list": [{"filter_reason": reason}],
+                        }
+                    }
+                }
+            }
+        )
+        + "</script>"
+    )
+    if web:
+        assert asyncio.run(parser._load_share_data("video", "1"))[1] == "DATA"
+    else:
+        with pytest.raises(module.ParseException, match=reason):
+            asyncio.run(parser._load_share_data("video", "1"))
+        loader.assert_not_awaited()
+
+
+def test_weibo_text_restores_escaped_symbols(load):
+    """先去标签再还原转义, 正文里写的 <b> 不会被当成标签删掉"""
+    weibo = load("weibo")
+    data = weibo.WeiboData(
+        user=weibo.User(id=1, screen_name="甲", profile_image_url=""),
+        text='人&gt; &lt;b&gt; A&amp;B<br /><a href="x">#猫#</a>',
+        bid="b",
+        created_at="",
+    )
+    assert data.text_content == "人> <b> A&B\n#猫#"

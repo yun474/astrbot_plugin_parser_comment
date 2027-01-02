@@ -51,6 +51,7 @@ def make(load, tmp_path):
             download_file=AsyncMock(),
             ytdlp_download_video_relaxed=Mock(return_value=tmp_path / "v.mp4"),
         )
+        parser.mycfg = SimpleNamespace()
         parser.comment_service = SimpleNamespace(attach=lambda result, *_, **__: result)
         return mod, parser
 

@@ -1,0 +1,47 @@
+{# 评论标题栏、列表和页脚, 推文卡片和各平台评论卡片共用, 样式见 comment_list_style.html #}
+{% macro avatar(c) %}
+{% if c.avatar %}<img class="avatar" src="{{ c.avatar }}">{% else %}<div class="avatar-fallback">{{ c.name[:1] }}</div>{% endif %}
+{% endmacro %}
+{% macro body(c) %}
+<div class="user">
+  {% if c.pinned %}<span class="tag tag-pin">置顶</span>{% endif %}
+  <span>{{ c.name }}</span>
+  {% if c.author %}<span class="tag tag-op">{{ style.author_tag }}</span>{% endif %}
+</div>
+{% if c.message %}<div class="text">{% for s in c.segments %}{% if s.image %}<img class="emote" src="{{ s.image }}">{% else %}{{ s.text }}{% endif %}{% endfor %}</div>{% endif %}
+{% if c.translation %}<div class="trans">{{ c.translation }}</div>{% endif %}
+{% if c.pictures %}
+<div class="pics {{ 'single' if c.pictures|length == 1 else 'multi' }}">{% for p in c.pictures %}<img src="{{ p }}">{% endfor %}</div>
+{% endif %}
+<div class="info">
+  {% if c.date %}<span>{{ c.date }}</span>{% endif %}
+  {% if c.location %}<span>{{ c.location }}</span>{% endif %}
+  <span class="like"><svg class="icon"><use href="#{{ 'i-heart-line' if style.heart else 'i-like' }}"/></svg>{{ c.likes|count_text }}</span>
+  {% if c.liked %}<span class="tag tag-liked">{{ style.author_tag }}赞过</span>{% endif %}
+</div>
+{% endmacro %}
+<div class="comments">
+  <div class="bar">
+    <span class="h">评论</span><span class="count">{{ total|count_text }}</span>
+    <span class="sort">热门</span>
+  </div>
+  <div class="list">
+    {% for c in comments %}
+    <div class="reply">
+      {{ avatar(c) }}
+      <div class="con">
+        {{ body(c) }}
+        {% if show_replies and (c.replies or c.reply_count) %}
+        <div class="subs">
+          {% for s in c.replies %}
+          <div class="sub">{{ avatar(s) }}<div class="con">{{ body(s) }}</div></div>
+          {% endfor %}
+          {% if c.reply_count > c.replies|length %}<div class="more">共 {{ c.reply_count|count_text }} 条回复</div>{% endif %}
+        </div>
+        {% endif %}
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  <div class="foot"><span class="brand">{{ footer }}</span><span>展示 {{ comments|length }} 条热门评论</span></div>
+</div>

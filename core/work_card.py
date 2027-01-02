@@ -17,6 +17,9 @@ Stat = tuple[str, str, int | str | None]
 COVER_TIMEOUT = 60
 """封面常常就是正文原图, 正文又先于评论卡片发送, 多等一会儿不会拖慢正文"""
 
+LEADING_COVER_TIMEOUT = 30
+"""卡片先于正文发送的平台 (推特、小红书) 少等一会儿, 免得封面卡住时视频也发不出去"""
+
 
 def build_work(
     parser,

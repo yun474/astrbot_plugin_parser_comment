@@ -9,6 +9,7 @@
 .cover-wrap { position: relative; background: var(--bg2); }
 .cover { display: block; width: 100%; max-height: 912px; object-fit: cover; object-position: top; }
 .count { position: absolute; top: 14px; right: 14px; padding: 2px 10px; border-radius: 12px; background: rgba(0, 0, 0, .45); color: #fff; font-size: 13px; }
+.dur { position: absolute; right: 14px; bottom: 14px; padding: 2px 10px; border-radius: 4px; background: rgba(0, 0, 0, .65); color: #fff; font-size: 13px; }
 .body { padding: 18px 24px 20px; }
 .note-title { font-size: 19px; font-weight: 700; line-height: 1.5; margin-bottom: 8px; word-break: break-word; }
 .desc { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 16px; line-height: 1.7; }
@@ -17,9 +18,6 @@
 .stats { display: flex; border-top: 1px solid var(--line); }
 .stat { flex: 1; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 12px 0; color: var(--text2); font-size: 14px; }
 .stat .icon { font-size: 17px; }
-.head { padding: 20px 24px 0; }
-.title { font-size: 17px; line-height: 1.5; margin: 8px 0 2px; word-break: break-word; }
-.muted { color: var(--text3); font-size: 13px; }
 .heading { padding: 18px 24px 4px; font-size: 17px; font-weight: 700; }
 .heading span { margin-left: 8px; font-size: 13px; color: var(--text3); font-weight: 400; }
 .list { padding: 0 24px; }
@@ -52,7 +50,6 @@
 {% endmacro %}
 {% block body %}
 {% include "bili_icons.html" %}
-{% if note %}
 <div class="card">
   <div class="author">
     {% if note.avatar %}<img class="avatar" src="{{ note.avatar }}">{% else %}<div class="avatar-fallback">{{ note.nickname[:1] }}</div>{% endif %}
@@ -60,7 +57,7 @@
     <div class="brand">小红书</div>
   </div>
   {% if note.cover %}
-  <div class="cover-wrap"><img class="cover" src="{{ note.cover }}">{% if note.image_count > 1 %}<span class="count">1/{{ note.image_count }}</span>{% endif %}</div>
+  <div class="cover-wrap"><img class="cover" src="{{ note.cover }}">{% if note.duration %}<span class="dur">{{ note.duration }}</span>{% elif note.image_count > 1 %}<span class="count">1/{{ note.image_count }}</span>{% endif %}</div>
   {% endif %}
   <div class="body">
     {% if note.title %}<div class="note-title">{{ note.title }}</div>{% endif %}
@@ -71,10 +68,8 @@
     {% for icon, label, value in note.stats %}<div class="stat"><svg class="icon"><use href="#i-{{ icon }}"/></svg>{{ value }}</div>{% endfor %}
   </div>
 </div>
-{% endif %}
 {% if comments %}
 <div class="card">
-  {% if not note %}<div class="head"><div class="brand">小红书 · 评论区</div>{% if title %}<div class="title">{{ title }}</div>{% endif %}<div class="muted">@{{ author }}</div></div>{% endif %}
   <div class="heading">评论<span>共 {{ total }} 条 · 热门评论</span></div>
   <div class="list">
   {% for c in comments %}

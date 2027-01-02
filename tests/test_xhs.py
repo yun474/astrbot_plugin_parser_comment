@@ -156,23 +156,23 @@ def test_gallery_sends_note_card_then_images(xhs):
     assert image_group.contents == result.contents and len(result.contents) == 2
     # 卡片复用图集首图的下载任务
     kwargs = parser.card.build.call_args.kwargs
-    assert kwargs["show_note"] is True
     assert kwargs["cover"] is result.contents[0].path_task
     assert parser.downloader.download_img.call_count == 3  # 两张图 + 头像
 
 
 @pytest.mark.parametrize(("comments", "groups"), [(2, 2), (0, 1)])
-def test_video_sends_comments_separately(xhs, comments, groups):
+def test_video_sends_card_before_video(xhs, comments, groups):
     parser = make_parser(xhs)
     result = build(parser, page(xhs, video=True, comments=comments))
 
     assert len(result.send_groups) == groups
-    assert result.send_groups[0].contents == result.contents
+    assert result.send_groups[-1].contents == result.contents
     assert result.contents[0].duration == 81
     if comments:
-        assert result.send_groups[1].contents == ["CARD"]
-        assert result.send_groups[1].force_merge is True
-        assert parser.card.build.call_args.kwargs["show_note"] is False
+        assert result.send_groups[0].contents == ["CARD"]
+        # 卡片里已经有大图, 视频不再配默认卡片
+        assert result.send_groups[1].render_card is False
+        assert parser.card.build.call_args.kwargs["cover"] is result.contents[0].cover
     else:
         parser.card.build.assert_not_called()
 
@@ -192,3 +192,18 @@ def test_desc_highlights_topics_and_escapes(xhs):
     assert "&lt;b&gt;hi&lt;/b&gt;" in html
     assert '<span class="topic">#拱出去</span>' in html
     assert "[话题]" not in html
+
+
+def test_video_card_shows_cover_duration_and_stats(xhs):
+    renderer = xhs.card.XHSCardRenderer(
+        SimpleNamespace(cfg=SimpleNamespace(timezone=None)), show_replies=True
+    )
+    context = renderer._context(page(xhs, video=True), [], None, None, {})
+    assert context["note"]["duration"] == "01:21"
+    context["note"]["cover"] = "data:cover"
+    template = importlib.import_module("core.html_render").TEMPLATES.get_template(
+        renderer.TEMPLATE
+    )
+    html = template.render(context)
+    assert 'src="data:cover"' in html and '<span class="dur">01:21</span>' in html
+    assert html.count('class="stat"') == 4

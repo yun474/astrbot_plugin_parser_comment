@@ -18,6 +18,13 @@ from .item import SearchItem, plain
 PAGE_SIZE = 20
 
 
+def _miyoushe_thumb(url: str | None) -> str | None:
+    """帖子图片动辄好几 MB, 列表里只要缩略图"""
+    if not url or "/upload-bbs." not in url or "?" in url:
+        return url
+    return f"{url}?x-oss-process=image/resize,s_300/quality,q_80/format,jpg"
+
+
 async def miyoushe(parser, keyword: str, page: int) -> list[SearchItem]:
     payload = await request_json(
         parser,
@@ -32,7 +39,7 @@ async def miyoushe(parser, keyword: str, page: int) -> list[SearchItem]:
             SearchItem(
                 title=plain(post.get("subject")),
                 url=miyoushe_url(post.get("game_id"), post.get("post_id")),
-                cover=post.get("cover") or images[0],
+                cover=_miyoushe_thumb(post.get("cover") or images[0]),
                 author=plain((row.get("user") or {}).get("nickname")),
                 stats=[
                     f"{fmt_count(stat.get('view_num') or 0)}浏览",

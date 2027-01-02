@@ -6,11 +6,14 @@ from aiohttp import ClientError
 from astrbot.api import logger
 from msgspec import Struct
 
+from ...comment_card import CommentCardService
 from ...config import PluginConfig
 from ...cookie import CookieJar
 from ...data import ImageContent, MediaContent, SendGroup, VideoContent
 from ...download import Downloader, VideoInfo
 from ..base import BaseParser, Platform, handle
+from ..comments import youtube as youtube_comments
+from ..native_translate import youtube_comment, youtube_video
 from .card import YouTubeCardRenderer
 
 
@@ -25,6 +28,9 @@ class YouTubeParser(BaseParser):
             logger.warning("油管Cookie未配置，将无法解析相关媒体")
         self.headers.update({"Referer": "https://www.youtube.com/"})
         self.cookiejar = CookieJar(config, self.mycfg, domain="youtube.com")
+        self.comment_service = CommentCardService(
+            self, lambda comment, target: youtube_comment(self, comment, target)
+        )
         self.card = (
             YouTubeCardRenderer(self)
             if self.mycfg.poster_render_enable is not False
@@ -104,9 +110,21 @@ class YouTubeParser(BaseParser):
                 video_info.thumbnail, headers=self.headers, proxy=self.proxy
             )
         )
+
+        def fetch_comments():
+            return youtube_comments.fetch(self, video_info.id)
+
         send_groups = []
         if self.card is not None:
-            card = self.card.build(video_info, author.avatar, cover)
+            # 评论直接拼在视频卡片下面, 一次解析只发卡片和视频
+            card = self.card.build(
+                video_info,
+                author.avatar,
+                cover,
+                fetch_comments=fetch_comments
+                if self.comment_service.available
+                else None,
+            )
             send_groups = [
                 SendGroup(contents=[card], force_merge=False, render_card=False)
             ]
@@ -116,13 +134,26 @@ class YouTubeParser(BaseParser):
             # 没有卡片也没有视频 (超时长 / 音频), 封面单独发一张
             contents = [ImageContent(cover), *contents]
 
-        return self.result(
+        result = self.result(
             url=video_info.webpage_url,
             title=video_info.title,
             author=author,
             contents=contents,
             send_groups=send_groups,
             timestamp=video_info.timestamp,
+        )
+        if self.card is not None:
+            return result
+        result.native_translate = youtube_video(self, video_info.id)
+        return self.comment_service.attach(
+            result,
+            video_info.id,
+            fetch_comments,
+            stats=[
+                ("play", "观看", video_info.view_count),
+                ("like", "点赞", video_info.like_count),
+                ("reply", "评论", video_info.comment_count),
+            ],
         )
 
     async def _fetch_author_info(self, channel_id: str):

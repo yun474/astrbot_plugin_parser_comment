@@ -17,11 +17,11 @@ from time import monotonic
 
 from astrbot.api import logger
 
-from .comment_utils import CommentImageCache, download_comment_assets
+from .comment_utils import CommentImageCache, download_comment_assets, draft_path
 from .data import GraphicsContent, ImageContent, SendGroup, VideoContent
 from .exception import DownloadLimitException
 from .html_render import image_data_uri
-from .translate import translate
+from .translate import Native, translate
 from .utils import stable_url
 from .work_card import COVER_TIMEOUT, Stat, build_work, load_picture
 
@@ -58,6 +58,7 @@ STYLES = {
     "acfun": CardStyle("#FD4C5D", "#FFEFF1", "UP", footer="AcFun"),
     "nga": CardStyle("#A0672B", "#FAF1E3", "楼主"),
     "twitter": CardStyle("#1D9BF0", "#E8F5FD", heart=True, footer="X"),
+    "youtube": CardStyle("#FF0033", "#FFECEF", footer="YouTube"),
     "miyoushe": CardStyle("#3A7BD5", "#EAF2FC", "楼主"),
     "taptap": CardStyle("#00B8A9", "#E5F8F6", "楼主"),
     "steam": CardStyle("#1B2838", "#E8EDF2"),
@@ -75,6 +76,7 @@ def make_comment(
     pictures: list[str] | None = None,
     likes=0,
     time=0,
+    time_text: str = "",
     location: str = "",
     author: bool = False,
     liked: bool = False,
@@ -88,6 +90,7 @@ def make_comment(
     Args:
         emotes: 正文里的表情代码到图片链接的映射, 如 {"[doge]": "https://..."}
         time: 秒级时间戳
+        time_text: 平台只给「3年前」这样的文字时用它代替 time
     """
     # 空行压成换行, 刷屏的竖排文字只留前几行, 避免把卡片撑得很长
     lines = [line for line in str(message or "").splitlines() if line.strip()]
@@ -108,6 +111,7 @@ def make_comment(
         "emotes": {k: v for k, v in (emotes or {}).items() if v and k in message},
         "likes": int(likes or 0),
         "time": int(time or 0),
+        "time_text": str(time_text or ""),
         "location": str(location or ""),
         "author": bool(author),
         "liked": bool(liked),
@@ -131,12 +135,15 @@ class CommentCardService:
     """取评论、下载配图、渲染成图, 全程在后台任务里完成, 失败只跳过评论区"""
 
     TEMPLATE = "comments.html"
-    CARD_VERSION = 4
+    CARD_VERSION = 5
     """改动卡片版式时递增, 让旧缓存失效"""
-    FETCH_TIMEOUT = 20
+    INLINE_TIMEOUT = 10
+    """评论拼进作品卡片时最多等多少秒, 超时就只发作品卡片"""
 
-    def __init__(self, parser):
+    def __init__(self, parser, native_translate=None):
+        """native_translate: 平台自带的评论翻译, (评论, 目标语言) -> 译文"""
         self.parser = parser
+        self.native_translate = native_translate
         self.platform = type(parser).platform
         self.style = STYLES[self.platform.name]
         cfg = parser.mycfg
@@ -146,6 +153,10 @@ class CommentCardService:
         )
         self.show_replies = cfg.comment_show_replies is not False
         self.image_cache = CommentImageCache()
+
+    @property
+    def available(self) -> bool:
+        return bool(self.enabled and self.limit)
 
     @property
     def label(self) -> str:
@@ -166,7 +177,6 @@ class CommentCardService:
         *,
         stats: Sequence[Stat] = (),
         title: str = "",
-        compact: bool = False,
     ):
         """给解析结果附上评论区图片, 返回同一个 result
 
@@ -175,9 +185,8 @@ class CommentCardService:
             fetch: 取评论的异步函数
             stats: 作品的播放、点赞等数据
             title: 卡片标题, 留空用作品标题或正文
-            compact: 顶部只放缩略图和标题, 给已经单独发过作品卡片的平台用
         """
-        if not self.enabled or not self.limit:
+        if not self.available:
             return result
         contents = [
             *result.contents,
@@ -190,9 +199,7 @@ class CommentCardService:
             author=result.author.name if result.author else "",
             cover=pick_cover(contents),
             fetch=fetch,
-            work=None
-            if compact
-            else build_work(
+            work=build_work(
                 self.parser,
                 contents,
                 avatar=result.author.avatar if result.author else None,
@@ -208,6 +215,28 @@ class CommentCardService:
             )
         )
         return result
+
+    async def inline_context(
+        self, fetch: Callable[[], Awaitable[Comments]]
+    ) -> dict | None:
+        """给自带作品卡片的平台取 comment_list.html 要用的数据, 取不到时返回 None"""
+        deadline = monotonic() + self.INLINE_TIMEOUT
+        try:
+            comments, total = await asyncio.wait_for(fetch(), self.INLINE_TIMEOUT)
+            comments = self._trim([c for c in comments if c])
+            if not comments:
+                return None
+            # 取评论已经用掉的时间从配图里扣, 但至少留 3 秒, 否则头像全是空的
+            await asyncio.gather(
+                self._translate(comments),
+                self._attach_assets(comments, max(3, deadline - monotonic())),
+            )
+        except Exception as e:  # noqa: BLE001 - 没有评论不影响作品卡片
+            logger.warning(
+                f"[{self.label}] 跳过评论区 ({type(e).__name__}): {str(e)[:200]}"
+            )
+            return None
+        return self._list_context(comments, total)
 
     def start(self, cid: str, **kwargs) -> asyncio.Task[Path]:
         task = asyncio.create_task(
@@ -272,6 +301,8 @@ class CommentCardService:
                 load_picture(work and work["avatar"]),
                 self._attach_assets(comments),
             )
+            if cover and not cover_uri:
+                path = draft_path(path)
             if work:
                 work = {**work, "avatar": avatar and avatar[0]}
             stage = "截图"
@@ -285,12 +316,19 @@ class CommentCardService:
                 f"[{self.label}] {cid} 结束于{stage}，耗时 {monotonic() - started:.2f}s"
             )
 
-    @staticmethod
-    async def _translate(comments: list[dict]) -> None:
+    async def _translate(self, comments: list[dict]) -> None:
         every = [c for root in comments for c in (root, *root["replies"])]
-        translations = await translate([c["message"] for c in every])
+        native: Native | None = None
+        if fn := self.native_translate:
+            native = lambda i, target: fn(every[i], target)
+        translations = await translate(
+            [c["message"] for c in every], self.parser.mycfg, native
+        )
         for comment, translation in zip(every, translations):
-            comment["translation"] = translation
+            # 和原文一样不留空行
+            comment["translation"] = translation and re.sub(
+                r"\n\s*\n", "\n", translation
+            )
 
     def _trim(self, comments: list[dict]) -> list[dict]:
         comments = comments[: self.limit]
@@ -302,14 +340,20 @@ class CommentCardService:
     def build_context(self, title, author, cover, comments, total, work=None) -> dict:
         return {
             "width": 720,
-            "style": self.style,
             "platform": self.platform.display_name,
-            "footer": self.style.footer or self.platform.display_name,
             "title": title,
             "author": author,
             "cover": cover and cover[0],
             "cover_tall": bool(cover and cover[1]),
             "work": work,
+            **self._list_context(comments, total),
+        }
+
+    def _list_context(self, comments: list[dict], total: int) -> dict:
+        """comment_list.html 用到的数据"""
+        return {
+            "style": self.style,
+            "footer": self.style.footer or self.platform.display_name,
             "total": total,
             "comments": comments,
             "show_replies": self.show_replies,
@@ -338,7 +382,7 @@ class CommentCardService:
             url, headers=self.asset_headers, proxy=self.parser.proxy
         )
 
-    async def _attach_assets(self, comments: list[dict]) -> None:
+    async def _attach_assets(self, comments: list[dict], timeout: float = 8) -> None:
         async def download(url):
             path = await self._download(url)
             return await asyncio.to_thread(image_data_uri, path)
@@ -355,6 +399,7 @@ class CommentCardService:
                 )
             ],
             download,
+            timeout=timeout,
         )
         for comment in every:
             comment["avatar"] = assets.get(comment["avatar_url"])
@@ -370,7 +415,7 @@ class CommentCardService:
                     comment["time"], self.parser.cfg.timezone
                 ).strftime("%Y-%m-%d")
                 if comment["time"]
-                else ""
+                else comment["time_text"]
             )
 
     @staticmethod

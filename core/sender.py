@@ -1,6 +1,7 @@
 import asyncio
 from itertools import chain
 from pathlib import Path
+from typing import ClassVar
 
 from astrbot.api import logger
 from astrbot.core.message.components import (
@@ -53,6 +54,15 @@ class MessageSender:
     - 不在此处决定“内容是什么”
     - 只负责“怎么发”
     """
+
+    MEDIA_NAMES: ClassVar[dict[type, str]] = {
+        Image: "图片",
+        Video: "视频",
+        Record: "语音",
+        File: "文件",
+    }
+    RETRY_DELAY = 2
+    """官方接口发送失败后隔多少秒重试"""
 
     def __init__(self, config: PluginConfig, renderer: Renderer):
         self.cfg = config
@@ -190,17 +200,20 @@ class MessageSender:
         if not plan["preview_card"]:
             return
 
-        if image_path := await self.renderer.render_card(result):
-            await event.send(
-                event.chain_result(
-                    [
-                        await self._image_from_path(
-                            image_path,
-                            inline_bytes=not self._use_qq_official_mode(event),
-                        )
-                    ]
-                )
-            )
+        image_path = await self.renderer.render_card(result)
+        if not image_path:
+            return
+        qq_official_mode = self._use_qq_official_mode(event)
+        segs = [
+            await self._image_from_path(image_path, inline_bytes=not qq_official_mode)
+        ]
+        if qq_official_mode:
+            await self._send_one_media_each(event, result, segs)
+            return
+        try:
+            await event.send(event.chain_result(segs))
+        except Exception as e:  # noqa: BLE001 - 卡片发不出去不能连累后面的正文
+            logger.error(f"预览卡片发送失败： error={e}")
 
     async def _append_content_segments(
         self,
@@ -441,7 +454,7 @@ class MessageSender:
             return False
 
         if qq_official_mode:
-            return await self._send_one_media_each(event, segs)
+            return await self._send_one_media_each(event, result, segs)
 
         try:
             await event.send(event.chain_result(segs))
@@ -452,27 +465,69 @@ class MessageSender:
             return False
 
     async def _send_one_media_each(
-        self, event: AstrMessageEvent, segs: list[BaseMessageComponent]
+        self,
+        event: AstrMessageEvent,
+        result: ParseResult,
+        segs: list[BaseMessageComponent],
     ) -> bool:
         """官方接口一条消息只能带一个媒体, 按媒体拆成多条分别发, 一项上传失败不连累其它项"""
+        media_types = tuple(self.MEDIA_NAMES)
         chunks: list[list[BaseMessageComponent]] = [[]]
         for seg in segs:
-            is_media = isinstance(seg, (Image, Video, Record, File))
-            if is_media and any(
-                isinstance(s, (Image, Video, Record, File)) for s in chunks[-1]
+            if isinstance(seg, media_types) and any(
+                isinstance(s, media_types) for s in chunks[-1]
             ):
                 chunks.append([])
             chunks[-1].append(seg)
 
         sent = False
         for chunk in chunks:
+            if await self._send_with_retry(event, chunk):
+                sent = True
+                continue
+            result.send_failed = True
+            await self._tip_send_failed(event, chunk)
+        return sent
+
+    async def _send_with_retry(
+        self, event: AstrMessageEvent, chunk: list[BaseMessageComponent]
+    ) -> bool:
+        """官方接口上传偶尔会失败, 隔一会儿重试一次"""
+        for attempt in range(2):
+            if attempt:
+                await asyncio.sleep(self.RETRY_DELAY)
             try:
                 await event.send(event.chain_result(chunk))
-                sent = True
+                return True
             except Exception as e:
                 seg_meta = self._collect_seg_meta(chunk)
-                logger.error(f"发送解析结果失败： error={e}, segments={seg_meta}")
-        return sent
+                logger.error(
+                    f"发送解析结果失败 (第 {attempt + 1} 次)： "
+                    f"error={e!r}, segments={seg_meta}"
+                )
+        return False
+
+    async def _tip_send_failed(
+        self, event: AstrMessageEvent, chunk: list[BaseMessageComponent]
+    ) -> None:
+        """媒体没发出去时在会话里说明, 否则用户只看到卡片, 不知道少了东西"""
+        name = next(
+            (
+                n
+                for seg in chunk
+                for t, n in self.MEDIA_NAMES.items()
+                if isinstance(seg, t)
+            ),
+            None,
+        )
+        if name is None or not self.cfg.show_download_fail_tip:
+            return
+        try:
+            await event.send(
+                event.chain_result([Plain(f"{name}发送失败，可以稍后再发一次链接")])
+            )
+        except Exception as e:  # noqa: BLE001 - 提示发不出去只记日志
+            logger.warning(f"发送失败提示也没能发出: {e}")
 
     @staticmethod
     def _collect_seg_meta(segs: list[BaseMessageComponent]) -> list[dict[str, str]]:

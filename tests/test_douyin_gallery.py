@@ -526,3 +526,34 @@ def test_ffmpeg_merge_retains_order_and_loops_bgm(modules, tmp_path):
         assert not list(tmp_path.glob("douyin_gallery_*/"))
 
     asyncio.run(run())
+
+
+def test_video_frame_becomes_cover_without_touching_video(modules, tmp_path):
+    """平台没给封面时从视频里截一帧, 不到一秒的视频也要能截"""
+    import shutil
+
+    if not shutil.which("ffmpeg"):
+        pytest.skip("需要 ffmpeg")
+    pil = pytest.importorskip("PIL.Image")
+    download = importlib.import_module("core.download")
+    utils = importlib.import_module("core.utils")
+
+    async def run():
+        video = tmp_path / "v.mp4"
+        source = "color=red:s=64x128:d=0.4"
+        await utils.exec_ffmpeg_cmd(
+            ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", source, str(video)]
+        )
+
+        async def downloaded():
+            return video
+
+        downloader = object.__new__(download.Downloader)
+        task = asyncio.create_task(downloaded())
+        frame = await downloader.video_frame(task)
+        with pil.open(frame) as img:
+            assert img.size == (64, 128)
+        assert await downloader.video_frame(task) == frame
+        assert sorted(p.name for p in tmp_path.iterdir()) == ["v.mp4", "v_frame.jpg"]
+
+    asyncio.run(run())

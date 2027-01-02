@@ -275,3 +275,58 @@ def test_video_prefers_playable_then_download_limit(x, max_mb, prefer_mb, expect
     media = msgspec.convert(VIDEO, type=x.model.Media)
     url = media.video_url(max_mb * 1024 * 1024, prefer_mb * 1024 * 1024)
     assert url.endswith(expected)
+
+
+@pytest.mark.parametrize("available", [True, False])
+def test_comments_go_into_tweet_card(x, available):
+    """推文和评论只发一张卡片, 不再另外追加评论图"""
+
+    class Resp:
+        status = 200
+
+        async def read(self):
+            data = {**msgspec.to_builtins(tweet(x)), "media": {"all": [VIDEO]}}
+            return msgspec.json.encode({"code": 200, "tweet": data})
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            return False
+
+    parser = make_parser(x)
+    parser.comment_service = SimpleNamespace(available=available, attach=Mock())
+    parser._session = SimpleNamespace(closed=False, get=Mock(return_value=Resp()))
+    _, searched = x.parser.TwitterParser.search_url("https://x.com/jack/status/20")
+    result = asyncio.run(parser._parse(searched))
+
+    assert [len(g.contents) for g in result.send_groups] == [1, 1]
+    assert result.send_groups[0].contents == ["CARD"] and not result.extra_groups
+    parser.comment_service.attach.assert_not_called()
+    fetch = parser.card.build.call_args.kwargs["fetch_comments"]
+    assert callable(fetch) is available
+
+
+def test_template_appends_comments_below_tweet(x):
+    comment_card = importlib.import_module("core.comment_card")
+    renderer = x.card.TweetCardRenderer(make_parser(x))
+    comment = comment_card.make_comment(1, "路人", "好看", likes=3)
+    comment |= {"segments": [{"text": "好看"}], "avatar": None, "pictures": []}
+    context = {
+        "width": renderer.WIDTH,
+        "tweet": renderer._tweet_context(tweet(x), None, {}),
+        "quote": None,
+    }
+    template = x.html_render.TEMPLATES.get_template(renderer.TEMPLATE)
+    assert 'class="comments"' not in template.render(context)
+    html = template.render(
+        {
+            **context,
+            "style": comment_card.STYLES["twitter"],
+            "footer": "X",
+            "total": 31,
+            "comments": [comment],
+            "show_replies": True,
+        }
+    )
+    assert 'class="comments"' in html and "好看" in html and "31" in html

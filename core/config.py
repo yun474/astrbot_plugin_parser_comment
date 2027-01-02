@@ -221,6 +221,7 @@ class ParserItem(ConfigNode):
             "live_photo_merge_video",
             "gallery_merge_video",
         ),
+        "translate": ("translate_platform", "translate_model"),
     }
 
     __template_key: str
@@ -243,6 +244,9 @@ class ParserItem(ConfigNode):
     comment_merge_with_video: bool | None
     comment_show_replies: bool | None
     poster_render_enable: bool | None
+    translate_platform: bool | None
+    """平台自带的翻译, 只有推特和油管有"""
+    translate_model: bool | None
     nsfw: str | None
 
     @property
@@ -330,6 +334,7 @@ class PluginConfig(ConfigNode):
     search_default_platform: str
     long_text_threshold: int
     translate_enable: bool
+    """旧版的全局翻译开关, 只用来迁移到各解析器"""
     translate_target: str
     translate_provider: str
     debounce_interval: int
@@ -353,6 +358,15 @@ class PluginConfig(ConfigNode):
     parsers_template: list[dict[str, Any]]
 
     _plugin_name = "astrbot_plugin_parser"
+    _TRANSLATE_PLATFORMS: ClassVar[tuple[str, ...]] = (
+        "twitter",
+        "youtube",
+        "tiktok",
+        "instagram",
+        "pixiv",
+        "steam",
+        "iwara",
+    )
 
     def __init__(self, config: AstrBotConfig, context: Context):
         migrated = self._migrate(config)
@@ -443,8 +457,17 @@ class PluginConfig(ConfigNode):
                 config["mode"]["image_merge_threshold"] = 2
             config["config_version"] = 2
             changed = True
-        for item in config.get("parsers_template") or []:
+        items = config.get("parsers_template") or []
+        for item in items:
             changed |= regroup(item, ParserItem._GROUPS)
+        if config["config_version"] < 3:
+            # 全局翻译开关拆到外语平台各自的设置里, 原来开着的继续用模型翻译
+            if config["search_translate"].get("translate_enable"):
+                for item in items:
+                    if item.get("__template_key") in cls._TRANSLATE_PLATFORMS:
+                        item["translate"]["translate_model"] = True
+            config["config_version"] = 3
+            changed = True
         return changed
 
     @staticmethod

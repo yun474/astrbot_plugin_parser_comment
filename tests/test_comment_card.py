@@ -266,3 +266,113 @@ def test_text_only_post_still_sends_text_before_comments(load, tmp_path):
         assert "纯文字微博" in sent[0][0].args[0]
 
     asyncio.run(run())
+
+
+def test_card_without_cover_is_not_cached(load, tmp_path):
+    """封面偶尔下载失败时照常出图, 但下次解析要重新渲染"""
+
+    async def run():
+        card, service = make_service(load, tmp_path)
+        good = tmp_path / "cover.jpg"
+        load("PIL.Image").new("RGB", (16, 9)).save(good)
+
+        async def render(_template, context, path):
+            path.write_bytes(b"x" * 200)
+            return path
+
+        service.parser.html_renderer = SimpleNamespace(
+            render=AsyncMock(side_effect=render)
+        )
+
+        async def broken():
+            raise RuntimeError("封面下载失败")
+
+        async def fetch():
+            return [card.make_comment(1, "甲", "好")], 1
+
+        async def once(cover):
+            return await service.start(
+                "1", title="t", author="a", cover=cover, fetch=fetch
+            )
+
+        draft = await once(asyncio.create_task(broken()))
+        full = await once(good)
+        assert draft != full
+        assert await once(good) == full
+        covers = [
+            c.args[1]["cover"] for c in service.parser.html_renderer.render.mock_calls
+        ]
+        assert covers[0] is None and covers[1].startswith("data:image")
+        assert len(covers) == 2
+
+    asyncio.run(run())
+
+
+def test_inline_comments_give_up_when_slow(load, tmp_path):
+    async def run():
+        card, service = make_service(load, tmp_path)
+
+        async def fetch():
+            return [card.make_comment(1, "甲", "好")], 5
+
+        context = await service.inline_context(fetch)
+        assert context["total"] == 5 and len(context["comments"]) == 1
+        assert context["comments"][0]["segments"] == [{"text": "好"}]
+
+        service.INLINE_TIMEOUT = 0.01
+        assert await service.inline_context(lambda: asyncio.sleep(5)) is None
+
+    asyncio.run(run())
+
+
+def test_youtube_comments(load):
+    module = load("core.parsers.comments.youtube")
+
+    def entity(cid, **extra):
+        return {
+            "commentEntityPayload": {
+                "properties": {
+                    "commentId": cid,
+                    "content": {"content": f"评论{cid}"},
+                    "publishedTime": "7年前（修改过）",
+                    "toolbarStateKey": f"state-{cid}",
+                },
+                "author": {"displayName": "@a", "avatarThumbnailUrl": "https://a", **extra},
+                "toolbar": {"likeCountNotliked": "7.9万", "replyCount": "1,248"},
+            }
+        }
+
+    comments, total = module.parse_comments(
+        {
+            "threads": [
+                {"commentViewModel": {"commentId": "1", "pinnedText": "由频道置顶"}},
+                {"commentViewModel": {"commentId": "2"}},
+            ],
+            "header": {
+                "commentsHeaderRenderer": {
+                    "countText": {"runs": [{"text": "2,464,958"}, {"text": " 条评论"}]}
+                }
+            },
+            "mutations": [
+                entity("1", isCreator=True),
+                entity("2"),
+                {
+                    "engagementToolbarStateEntityPayload": {
+                        "key": "state-2",
+                        "heartState": "TOOLBAR_HEART_STATE_HEARTED",
+                    }
+                },
+            ],
+        }
+    )
+    assert total == 2_464_958
+    first, second = comments
+    assert (first["pinned"], first["author"], first["liked"]) == (True, True, False)
+    assert (second["pinned"], second["author"], second["liked"]) == (False, False, True)
+    assert (first["likes"], first["reply_count"]) == (79_000, 1248)
+    assert first["time_text"] == "7年前（修改过）"
+    assert module._count("") == 0
+
+    # 评论关闭的视频只有一段提示文字, 没有翻页凭证
+    closed = {"itemSectionRenderer": {"sectionIdentifier": module.SECTION, "contents": []}}
+    assert module.section_token(closed) is None
